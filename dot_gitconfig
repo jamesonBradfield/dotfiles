@@ -6,9 +6,9 @@
 [credential]
 	helper = manager
 	interactive = never
-[url "git@github.com:"]
-	insteadOf = https://github.com/
 [credential "http://127.0.0.1:3000"]
 	provider = generic
 [credential "http://localhost:3000"]
 	provider = generic
+[url "https://github.com/"]
+	insteadOf = git@github.com:
