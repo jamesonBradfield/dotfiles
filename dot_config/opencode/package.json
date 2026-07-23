@@ -1,0 +1,27 @@
+{
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "^3.0.5",
+    "@opencode-ai/plugin": "1.17.10"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "ajv": "8.17.1",
+    "ajv-formats": "3.0.1",
+    "jsonc-parser": "^3.3.1",
+    "yaml": "^2.9.0"
+  },
+  "scripts": {
+    "test": "bun test profiles/local"
+  },
+  "overrides": {
+    "msgpackr-extract": "npm:@anthropic-ai/empty@0.0.0",
+    "@msgpackr-extract/msgpackr-extract-win32-x64": "npm:@anthropic-ai/empty@0.0.0"
+  },
+  "name": "opencode",
+  "module": "index.ts",
+  "type": "module",
+  "private": true,
+  "peerDependencies": {
+    "typescript": "^5"
+  }
+}

@@ -1,0 +1,120 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "deepseek/deepseek-v4-pro",
+  "small_model": "deepseek/deepseek-v4-flash",
+  "shell": "C:\\Program Files\\Git\\bin\\bash.exe",
+
+  "provider": {
+    "local": {
+      "api": "http://localhost:9081",
+      "id": "local",
+      "name": "Local Models",
+      "npm": "@ai-sdk/openai-compatible",
+      "env": [],
+      "models": {
+        "bonsai-27b": {
+          "id": "bonsai-27b",
+          "name": "Bonsai 27B Q1_0",
+          "limit": { "context": 32768, "output": 8192 }
+        },
+        "bonsai-8b": {
+          "id": "bonsai-8b",
+          "name": "Bonsai 8B Q1_0 (ultra-fast)",
+          "limit": { "context": 131072, "output": 8192 }
+        },
+        "gemma4-12b-q4": {
+          "id": "gemma4-12b-q4",
+          "name": "Gemma 4 12B Q4",
+          "limit": { "context": 32768, "output": 8192 }
+        },
+        "gemma3-12b-q4": {
+          "id": "gemma3-12b-q4",
+          "name": "Gemma 3 12B Q4",
+          "limit": { "context": 8192, "output": 4096 }
+        },
+        "qwen3.5-9b": {
+          "id": "qwen3.5-9b",
+          "name": "Qwen 3.5 9B",
+          "limit": { "context": 32768, "output": 8192 }
+        },
+        "qwen3.5-9b-deepseekv4": {
+          "id": "qwen3.5-9b-deepseekv4",
+          "name": "Qwen 3.5 9B DeepSeek-V4 Distill",
+          "limit": { "context": 32768, "output": 8192 }
+        },
+        "qwen3.5-9b-glm5.1": {
+          "id": "qwen3.5-9b-glm5.1",
+          "name": "Qwen 3.5 9B GLM5.1 Distill",
+          "limit": { "context": 32768, "output": 8192 }
+        },
+        "qwen3.5-9b-ud-q2": {
+          "id": "qwen3.5-9b-ud-q2",
+          "name": "Qwen 3.5 9B UD-Q2_K_XL (Fast)",
+          "limit": { "context": 32768, "output": 8192 }
+        },
+        "qwen3.6-27b": {
+          "id": "qwen3.6-27b",
+          "name": "Qwen 3.6 27B",
+          "limit": { "context": 8192, "output": 4096 }
+        },
+        "qwen3.6-35b-iq1": {
+          "id": "qwen3.6-35b-iq1",
+          "name": "Qwen 3.6 35B IQ1 (MoE optimized)",
+          "limit": { "context": 32768, "output": 8192 }
+        },
+        "qwen3.6-35b-q4": {
+          "id": "qwen3.6-35b-q4",
+          "name": "Qwen 3.6 35B Q4",
+          "limit": { "context": 8192, "output": 4096 }
+        },
+        "qwopus-coder-q2": {
+          "id": "qwopus-coder-q2",
+          "name": "Qwopus Coder Q2",
+          "limit": { "context": 8192, "output": 4096 }
+        },
+        "qwopus-coder-q4": {
+          "id": "qwopus-coder-q4",
+          "name": "Qwopus Coder Q4",
+          "limit": { "context": 131072, "output": 4096 }
+        },
+        "qwopus-coder-q8": {
+          "id": "qwopus-coder-q8",
+          "name": "Qwopus Coder Q8",
+          "limit": { "context": 8192, "output": 4096 }
+        },
+        "qwen2.5.1-coder-7b-q8": {
+          "id": "qwen2.5.1-coder-7b-q8",
+          "name": "Qwen 2.5.1 Coder 7B Q8",
+          "limit": { "context": 8192, "output": 4096 }
+        },
+        "qwen2.5-coder-godot-7b-q4": {
+          "id": "qwen2.5-coder-godot-7b-q4",
+          "name": "Qwen 2.5 Coder Godot 7B Q4",
+          "limit": { "context": 8192, "output": 4096 }
+        },
+        "qwen2.5-coder-godot-7b-q8": {
+          "id": "qwen2.5-coder-godot-7b-q8",
+          "name": "Qwen 2.5 Coder Godot 7B Q8",
+          "limit": { "context": 8192, "output": 4096 }
+        },
+        "qwythos-9b-claude-mythos": {
+          "id": "qwythos-9b-claude-mythos",
+          "name": "Qwythos 9B Claude Mythos MTP Q4",
+          "limit": { "context": 32768, "output": 8192 }
+        }
+      }
+    }
+  },
+
+  "permission": {
+    "edit": "allow",
+    "bash": {
+      "rm": "deny",
+      "*": "allow"
+    },
+    "task": "allow",
+    "webfetch": "allow",
+    "websearch": "allow",
+    "external_directory": "deny"
+  }
+}

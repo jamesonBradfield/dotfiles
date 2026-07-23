@@ -1,0 +1,14 @@
+[user]
+	email = mcraf@users.noreply.github.com
+	name = Jameson Bradfield
+[credential "https://codeberg.org"]
+	provider = generic
+[credential]
+	helper = manager
+	interactive = never
+[url "git@github.com:"]
+	insteadOf = https://github.com/
+[credential "http://127.0.0.1:3000"]
+	provider = generic
+[credential "http://localhost:3000"]
+	provider = generic
