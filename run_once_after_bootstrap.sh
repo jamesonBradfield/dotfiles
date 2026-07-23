@@ -11,10 +11,9 @@ info() { echo -e "${GREEN}[+]${NC} $*"; }
 warn() { echo -e "${YELLOW}[!]${NC} $*"; }
 
 info "=== Bootstrap: ensure winget in PATH ==="
-powershell -NoProfile -Command \
-    "[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + \"$env:LOCALAPPDATA\Microsoft\WindowsApps\", 'User')" 2>&1
+powershell -NoProfile -Command '[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";" + "$env:LOCALAPPDATA\Microsoft\WindowsApps", "User")'
 # Refresh PATH in current session
-export PATH="$PATH:$LOCALAPPDATA/Microsoft/WindowsApps"
+export PATH="$PATH:$(powershell -NoProfile -Command 'echo $env:LOCALAPPDATA')/Microsoft/WindowsApps"
 
 info "=== Bootstrap: winget packages ==="
 
