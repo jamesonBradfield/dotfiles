@@ -50,15 +50,8 @@ local config = {
 	allow_win32_input_mode = false,
 
 	-- === Rendering / Stability ===
-	front_end = "Software",
 	use_resize_increments = false,
 	adjust_window_size_when_changing_font_size = false,
-
-	-- === Mux / Auto-Connect ===
-	-- Disable auto-discovery of remote mux domains on the network.
-	-- Prevents blocking on unreachable hosts (e.g. tailscale nodes) at startup.
-	connect_automatically = false,
-
 
 	-- === Process Exit ===
 	exit_behavior = "Close",
