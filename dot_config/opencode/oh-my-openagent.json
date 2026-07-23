@@ -1,0 +1,64 @@
+{
+  "$schema": "https://raw.githubusercontent.com/code-yeongyu/oh-my-openagent/dev/assets/oh-my-opencode.schema.json",
+  "agents": {
+    "sisyphus": {
+      "model": "deepseek/deepseek-v4-pro"
+    },
+    "hephaestus": {
+      "model": "deepseek/deepseek-v4-pro"
+    },
+    "oracle": {
+      "model": "deepseek/deepseek-v4-pro"
+    },
+    "librarian": {
+      "model": "deepseek/deepseek-v4-flash"
+    },
+    "explore": {
+      "model": "deepseek/deepseek-v4-flash"
+    },
+    "multimodal-looker": {
+      "model": "deepseek/deepseek-v4-flash"
+    },
+    "prometheus": {
+      "model": "deepseek/deepseek-v4-pro"
+    },
+    "metis": {
+      "model": "deepseek/deepseek-v4-pro"
+    },
+    "momus": {
+      "model": "deepseek/deepseek-v4-pro"
+    },
+    "atlas": {
+      "model": "deepseek/deepseek-v4-flash"
+    },
+    "sisyphus-junior": {
+      "model": "deepseek/deepseek-v4-flash"
+    }
+  },
+  "categories": {
+    "visual-engineering": {
+      "model": "deepseek/deepseek-v4-flash"
+    },
+    "ultrabrain": {
+      "model": "deepseek/deepseek-v4-flash"
+    },
+    "deep": {
+      "model": "deepseek/deepseek-v4-flash"
+    },
+    "artistry": {
+      "model": "deepseek/deepseek-v4-flash"
+    },
+    "quick": {
+      "model": "deepseek/deepseek-v4-flash"
+    },
+    "unspecified-low": {
+      "model": "deepseek/deepseek-v4-flash"
+    },
+    "unspecified-high": {
+      "model": "deepseek/deepseek-v4-flash"
+    },
+    "writing": {
+      "model": "deepseek/deepseek-v4-flash"
+    }
+  }
+}
