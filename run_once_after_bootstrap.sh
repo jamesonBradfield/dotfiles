@@ -10,6 +10,12 @@ GREEN='\033[0;32m'; YELLOW='\033[0;33m'; NC='\033[0m'
 info() { echo -e "${GREEN}[+]${NC} $*"; }
 warn() { echo -e "${YELLOW}[!]${NC} $*"; }
 
+info "=== Bootstrap: ensure winget in PATH ==="
+powershell -NoProfile -Command \
+    "[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + \"$env:LOCALAPPDATA\Microsoft\WindowsApps\", 'User')" 2>&1
+# Refresh PATH in current session
+export PATH="$PATH:$LOCALAPPDATA/Microsoft/WindowsApps"
+
 info "=== Bootstrap: winget packages ==="
 
 winget install --accept-source-agreements --accept-package-agreements \
