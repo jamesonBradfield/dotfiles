@@ -12,29 +12,6 @@ local config = {
 	freetype_load_flags = "NO_HINTING",
 
 	default_prog = { "C:/Program Files/Git/bin/bash.exe", "-l" },
-	launch_menu = {
-		{
-			label = "Git Bash",
-			args = { "C:/Program Files/Git/bin/bash.exe", "-l" },
-		},
-		{
-			label = "CMD",
-			args = { "cmd.exe" },
-		},
-		{
-			label = "PowerShell",
-			args = { "powershell.exe" },
-		},
-		{
-			label = "VS 2026 x64 Command Prompt",
-			args = {
-				"cmd.exe",
-				"/k",
-				"C:/Program Files/Microsoft Visual Studio/18/Community/VC/Auxiliary/Build/vcvarsall.bat",
-				"x64",
-			},
-		},
-	},
 
 	color_scheme = "catppuccin-mocha",
 	use_fancy_tab_bar = false,
