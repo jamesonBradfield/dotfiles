@@ -1,0 +1,56 @@
+# Guard against double-sourcing (fixes PATH inflation from .bash_profile chain)
+if [ -n "${__BASHRC_SOURCED__:-}" ]; then
+    return 0 2>/dev/null || exit 0
+fi
+__BASHRC_SOURCED__=1
+
+# Deduplicate existing PATH (cleans pre-existing duplicates from MSYS/Windows config)
+_dedup_path() {
+    local new_path=""
+    local IFS=":"
+    for entry in $PATH; do
+        case ":$new_path:" in
+            *:"$entry":*) ;;
+            *) new_path="${new_path:+$new_path:}$entry" ;;
+        esac
+    done
+    export PATH="$new_path"
+    unset IFS
+}
+# Helper: append to PATH only if not already present (prevents future duplication)
+_path_append() {
+    case ":$PATH:" in
+        *:"$1":*) ;;
+        *) export PATH="$PATH:$1" ;;
+    esac
+}
+
+# zoxide - smarter cd (use `z` or `zi`)
+_path_append "${HOME}/.local/bin"
+if command -v zoxide &>/dev/null && [ -z "${QMK_FIRMWARE:-}" ]; then
+    eval "$(zoxide init bash)"
+fi
+
+_path_append "${HOME}/AppData/Roaming/npm"
+_path_append "${HOME}/AppData/Local/Programs/Python/Python312/Scripts"
+_path_append "${HOME}/bin"
+alias nv="nvim"
+alias ..='cd ..'              # Go up one directory level
+alias ...='cd ../..'          # Go up two directory levels
+alias ll='ls -lah'            # Detailed list including hidden files with human-readable sizes
+alias mkdir='mkdir -pv'       # Create parent directories automatically and describe actions
+
+export OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER=true
+
+# Reset terminal mouse tracking — fixes wezterm-icm: ConPTY state leakage after opencode exit/ctrl-c
+# See also: opencode-3r0 (Bun ConPTY runtime crash), wezterm-2qh (ConPTY DLL v1.22→v1.24)
+# These are no-ops if mouse tracking is already disabled
+printf '\033[?1000l'  # Disable basic mouse tracking
+printf '\033[?1002l'  # Disable cell motion tracking
+printf '\033[?1003l'  # Disable all motion tracking
+printf '\033[?1006l'  # Disable SGR extended mouse mode
+printf '\033[?1015l'  # Disable urxvt extended mouse mode
+printf '\033[?1004l'  # Disable focus-event reporting
+
+# Final dedup — run after all _path_append calls to catch duplicates from MSYS init
+_dedup_path

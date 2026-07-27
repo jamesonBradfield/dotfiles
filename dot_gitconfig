@@ -12,3 +12,5 @@
 	provider = generic
 [url "https://github.com/"]
 	insteadOf = git@github.com:
+[core]
+	autocrlf = input
