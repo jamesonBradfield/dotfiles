@@ -1,0 +1,85 @@
+{
+    "buckets": [
+        {
+            "Name": "main",
+            "Source": "https://github.com/ScoopInstaller/Main.git",
+            "Updated": {
+                "value": "\/Date(1785056711000)\/",
+                "DisplayHint": 2,
+                "DateTime": "Sunday, July 26, 2026 3:05:11 AM"
+            },
+            "Manifests": 1614
+        },
+        {
+            "Name": "versions",
+            "Source": "https://github.com/ScoopInstaller/Versions",
+            "Updated": {
+                "value": "\/Date(1785074581000)\/",
+                "DisplayHint": 2,
+                "DateTime": "Sunday, July 26, 2026 8:03:01 AM"
+            },
+            "Manifests": 593
+        },
+        {
+            "Name": "nerd-fonts",
+            "Source": "https://github.com/matthewjberger/scoop-nerd-fonts",
+            "Updated": {
+                "value": "\/Date(1784146508000)\/",
+                "DisplayHint": 2,
+                "DateTime": "Wednesday, July 15, 2026 2:15:08 PM"
+            },
+            "Manifests": 367
+        }
+    ],
+    "apps": [
+        {
+            "Info": "",
+            "Source": "main",
+            "Name": "7zip",
+            "Version": "26.02",
+            "Updated": "\/Date(1784925923481)\/"
+        },
+        {
+            "Info": "",
+            "Source": "main",
+            "Name": "butler",
+            "Version": "15.29.0",
+            "Updated": "\/Date(1785082023527)\/"
+        },
+        {
+            "Info": "",
+            "Source": "nerd-fonts",
+            "Name": "Hack-NF",
+            "Version": "3.4.0",
+            "Updated": "\/Date(1784834873689)\/"
+        },
+        {
+            "Info": "",
+            "Source": "main",
+            "Name": "rustup",
+            "Version": "1.29.0",
+            "Updated": "\/Date(1785092390858)\/"
+        },
+        {
+            "Info": "",
+            "Source": "main",
+            "Name": "tree-sitter",
+            "Version": "0.26.11",
+            "Updated": "\/Date(1784927202706)\/"
+        },
+        {
+            "Info": "",
+            "Source": "versions",
+            "Name": "wezterm-nightly",
+            "Version": "nightly-20260709",
+            "Updated": "\/Date(1783622296083)\/"
+        },
+        {
+            "Info": "",
+            "Source": "main",
+            "Name": "zk",
+            "Version": "0.15.5",
+            "Updated": "\/Date(1784925924274)\/"
+        }
+    ]
+}
