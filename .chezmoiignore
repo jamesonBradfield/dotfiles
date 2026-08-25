@@ -1,34 +1,32 @@
-# chezmoi ignore patterns — matched against SOURCE-relative paths (dot_-prefixed)
+# chezmoi ignore patterns — matched against TARGET paths (~/.config/...)
 # Never track Hermes runtime junk (models, dbs, caches, logs, secrets)
 
-dot_config/hermes/auth.json
-dot_config/hermes/oxibonsai/**
-dot_config/hermes/hermes_repo/**
-dot_config/hermes/Python/**
-dot_config/hermes/profiles/**
-dot_config/hermes/hermes-agent/**
-dot_config/hermes/lsp/**
-dot_config/hermes/cache/**
-dot_config/hermes/logs/**
-dot_config/hermes/sessions/**
-dot_config/hermes/tts/**
-dot_config/hermes/audio_cache/**
-dot_config/hermes/state-snapshots/**
-dot_config/hermes/bench/**
-dot_config/hermes/bin/**
-dot_config/hermes/state.db*
-dot_config/hermes/lcm.db*
-dot_config/hermes/models_dev_cache.json
-dot_config/hermes/*.wav
-dot_config/hermes/*.bak*
-dot_config/hermes/*.py
-dot_config/hermes/*.json
-dot_config/hermes/memories/*.lock
+.config/hermes/auth.json
+.config/hermes/oxibonsai/**
+.config/hermes/hermes_repo/**
+.config/hermes/Python/**
+.config/hermes/profiles/**
+.config/hermes/hermes-agent/**
+.config/hermes/lsp/**
+.config/hermes/cache/**
+.config/hermes/logs/**
+.config/hermes/sessions/**
+.config/hermes/tts/**
+.config/hermes/audio_cache/**
+.config/hermes/state-snapshots/**
+.config/hermes/bench/**
+.config/hermes/bin/**
+.config/hermes/state.db*
+.config/hermes/lcm.db*
+.config/hermes/*.wav
+.config/hermes/*.bak*
+.config/hermes/*.py
+.config/hermes/*.json
+.config/hermes/memories/*.lock
+.config/hermes/skills/.*
 
 # generic junk
 **/__pycache__
 **/__pycache__/**
 **/.git
 **/.git/**
-dot_config/hermes/memories/empty_*
-dot_config/hermes/skills/dot_*
