@@ -11,6 +11,8 @@ chezmoi init --apply ssh://mcraf@theseus-1.tail48cc99.ts.net:2222/jamesonBradfie
 
 `run_once_after_bootstrap.ps1` auto-installs winget packages, scoop, and wezterm-nightly. One command, zero prompts.
 
+`run_once_install-hermes.ps1` provisions [Hermes Agent](https://github.com/NousResearch/hermes-agent) CLI (skip-setup mode). Run `hermes setup` after first login.
+
 ## Managed configs
 
 | Path | Contents |
@@ -21,6 +23,7 @@ chezmoi init --apply ssh://mcraf@theseus-1.tail48cc99.ts.net:2222/jamesonBradfie
 | `~/.config/opencode/` | OpenCode config + local model definitions (llama-swap) |
 | `~/.config/scoop/` | Scoop package manager config |
 | `~/.gitconfig` | Git user, credential helper, URL rewrites (HTTPS → SSH) |
+| `~/.bashrc` | Shell PATH (zoxide, npm, Python, hermes, bin) and aliases |
 
 ## Resolved conflicts
 

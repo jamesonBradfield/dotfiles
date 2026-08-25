@@ -33,6 +33,7 @@ fi
 
 _path_append "${HOME}/AppData/Roaming/npm"
 _path_append "${HOME}/AppData/Local/Programs/Python/Python312/Scripts"
+_path_append "${HOME}/AppData/Local/hermes/hermes-agent/venv/Scripts"
 _path_append "${HOME}/bin"
 alias nv="nvim"
 alias ..='cd ..'              # Go up one directory level

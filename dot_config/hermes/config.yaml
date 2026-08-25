@@ -1,0 +1,202 @@
+model:
+  provider: custom:llama-swap
+  base_url: http://theseus-1.tail48cc99.ts.net:9081/v1
+  default: heretic-3.5-9b
+  context_length: 65536
+providers:
+  llama-swap:
+    name: llama-swap direct
+    base_url: http://theseus-1.tail48cc99.ts.net:9081/v1
+    api_key: local-key
+    discover_models: true
+    request_timeout_seconds: 300
+    stale_timeout_seconds: 300
+    models:
+      - qwen3.5-9b-mtp
+      - dsv4-pro-q4km
+      - phi-mini-moe
+      - hermes-3-8b
+      - deepseek-r1-0528-8b
+      - llama-3.2-8b-instruct
+      - deepseek-coder-6.7b
+      - granite-4.1-8b
+      - ornith-1.0-9b
+      - starcoder2-7b
+      - llama-3.2-3b
+      - llama-3.2-1b-instruct
+      - hermes-4-14b
+compression:
+  enabled: true
+  threshold: 0.75
+  target_ratio: 0.2
+  protect_last_n: 20
+  in_place: true
+tts:
+  provider: piper1999
+  edge:
+    voice: en-US-AriaNeural
+  providers:
+    zira1999:
+      type: command
+      command: C:/Users/mcraf/AppData/Local/hermes/hermes-agent/venv/Scripts/python.exe
+        C:/Users/mcraf/.config/hermes/tts/cheap1999/tts.py --text-file {input_path}
+        --out {output_path}
+      output_format: wav
+      timeout: 30
+      max_text_length: 2000
+      voice_compatible: true
+    wintermute:
+      type: command
+      command: C:/Users/mcraf/AppData/Local/hermes/hermes-agent/venv/Scripts/python.exe
+        C:/Users/mcraf/.config/hermes/tts/wintermute/wintermute_tts.py --engine fish
+        --fish-url http://theseus-1.tail48cc99.ts.net:18081 --fx clean --text-file {input_path} --out
+        {output_path}
+      output_format: wav
+      timeout: 180
+      max_text_length: 2000
+      voice_compatible: true
+    piper1999:
+      type: command
+      command: uv run --quiet --with piper-tts --with numpy --with soundfile -- python
+        C:/Users/mcraf/.config/hermes/tts/piper1999/tts.py --text-file {input_path}
+        --out {output_path}
+      output_format: wav
+      timeout: 60
+      max_text_length: 2000
+      voice_compatible: true
+stt:
+  enabled: true
+  provider: local
+  local:
+    model: base
+    beam_size: 1
+context:
+  engine: lcm
+memory:
+  memory_enabled: true
+  user_profile_enabled: true
+  memory_char_limit: 2200
+  user_char_limit: 1375
+delegation:
+  model: bonsai-8b
+  provider: custom:llama-swap
+  max_concurrent_children: 2
+discord:
+  voice_channel_inactivity_timeout_seconds: 0
+  voice_playback_timeout_seconds: 120
+  voice_fx:
+    enabled: true
+    ambient_enabled: true
+    ambient_path: C:/Users/mcraf/.config/hermes/tts/wintermute/shodan_babble_loop.wav
+    ambient_gain: 0.12
+    duck_gain: 0.04
+    ack_enabled: true
+    ack_phrases:
+      - I'll get right on that, human.
+      - One moment.
+      - Processing.
+      - On it.
+    ambient_fade_in_ms: 2000
+    ambient_fade_hold_ms: 4000
+    ambient_fade_out_ms: 2000
+    ambient_fade_rest_ms: 3000
+approvals:
+  destructive_slash_confirm: false
+tools:
+  tool_search:
+    enabled: 'off'
+gateway:
+  platforms:
+    discord:
+      extra:
+        allow_from:
+          - '264142318016135188'
+        allow_admin_from:
+          - '264142318016135188'
+        user_allowed_commands:
+          - status
+          - model
+          - history
+  multiplex_profiles: true
+onboarding:
+  seen:
+    busy_input_prompt: true
+    tool_progress_prompt: true
+_config_version: 33
+custom_providers:
+  - name: Local (theseus-1:9081)
+    base_url: http://theseus-1.tail48cc99.ts.net:9081/v1
+    models:
+      - bonsai-27b
+      - bonsai-27b-ternary
+      - bonsai-8b
+      - deepseek-coder-6.7b
+      - deepseek-r1-0528-8b
+      - dsv4-pro-q4km
+      - gemma4-hf-fc
+      - gemma4-v2
+      - granite-4.1-8b
+      - heretic-3.5-9b
+      - hermes-3-8b
+      - hermes-4-14b
+      - lfm2.5-1.2b-instruct
+      - lfm2.5-1.2b-thinking
+      - lfm2.5-230m
+      - lfm2.5-350m
+      - lfm2.5-8b-a1b
+      - lfm2.5-8b-fp4f
+      - lfm2.5-fabliq-fp4f
+      - lfm2.5-opus-fp4f
+      - llama-3.2-1b-instruct
+      - llama-3.2-3b
+      - llama-3.2-8b-instruct
+      - ornith-1.0-9b
+      - phi-4-mini-instruct
+      - phi-mini-moe
+      - starcoder2-7b
+    model: qwen3.5-9b-mtp
+plugins:
+  enabled:
+    - rtk-rewrite
+    - hermes-lcm
+mcp_servers:
+  nvim-lsp:
+    command: C:/Users/mcraf/nvim-lsp-mcp/nvim-lsp-mcp
+    env:
+      NVIM_LISTEN_ADDRESS: 127.0.0.1:6666
+  mcp-diagnostics:
+    command: node
+    args:
+      - C:/Users/mcraf/AppData/Local/nvim-data/site/pack/core/opt/mcp-diagnostics.nvim/server/mcp-diagnostics/dist/index.js
+    env:
+      NVIM_SERVER_ADDRESS: 127.0.0.1:6666
+  docs-rag:
+    command: C:/Users/mcraf/.config/hermes/oxibonsai/.venv/Scripts/python.exe
+    args:
+      - C:/Users/mcraf/.config/hermes/oxibonsai/mcp_rag_server.py
+    env:
+      DOCS_STORE: C:/Users/mcraf/.config/hermes/oxibonsai/store/docs_rag.sqlite3
+  godot-mcp-toolkit:
+    command: cmd
+    args:
+      - /c
+      - npx
+      - -y
+      - '@npgamedev/godot-mcp-server'
+    env:
+      GODOT_MCP_PROJECT_PATH: C:/Users/mcraf/Projects/Godot/godot-wild-96
+    enabled: true
+platforms:
+  discord:
+    enabled: true
+    home_channel:
+      platform: discord
+      chat_id: '1534322283785617428'
+      name: 'JAW''s / #ai'
+      user_id: '264142318016135188'
+auxiliary:
+  kanban_decomposer:
+    provider: custom:llama-swap
+    model: bonsai-8b
+kanban:
+  max_in_progress_per_profile: 2
