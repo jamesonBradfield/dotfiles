@@ -30,3 +30,24 @@ Use whenever a job runs for minutes-to-hours in the background: kernel/library b
 - "Process alive" is not "job healthy" (wedged builds stay alive); "process gone" is not "job failed" (wrappers exit while a detached child runs on). Check the captured exit code, the expected output's presence/size, and the job log's last lines.
 - A job that reports success still needs its effect verified: installed version, the new server answering on its port, the file's mtime/size. A green log plus an unchanged artifact is a failed job.
 - **`pgrep -f` also lies in the FALSE-POSITIVE direction, not just the self-match direction.** A pattern embedded in your own wrapper command line matches the wrapper itself, so a server that is already dead reads as running ("load active") and you skip the check that mattered. For server liveness the authoritative tests are the listening socket and the service's own health endpoint — `ss -ltn | grep -E ':(8096|8098)'`, `curl -s localhost:PORT/health` — with the process table a hint at best, and `pgrep -x <exact-name>` when you must use it.
+
+## A job is only as durable as its cgroup, not its `setsid`
+
+- `setsid` / `nohup` / `&` detach a process from the terminal's *session*, not from its *systemd
+  scope*. Everything started from one terminal window shares that scope, and the default
+  `OOMPolicy=stop` means a single OOM kill anywhere in the scope makes systemd stop the WHOLE
+  scope — silently taking down every job started from that window. Measured once: a runaway
+  python hit the OOM killer and in the same instant died wezterm, two model-server lanes, an
+  embed server, a proxy, an indexer and two watchers, with no error of their own in any log.
+- Give long jobs their own cgroup instead:
+  `systemd-run --user --unit=<name> --collect --service-type=simple -p MemoryMax=NNNG
+  -p OOMPolicy=continue -p StandardOutput=append:/path/log /bin/bash -c '<job>'`.
+  Then `systemctl --user status|stop <name>` is the lifecycle, and an OOM inside the unit is
+  contained by MemoryMax rather than escalating to the scope and the desktop.
+- Verify the isolation you think you bought: `systemctl --user show <name> -p ControlGroup` (it
+  should own a unit cgroup, not the terminal's), and confirm the job outlives its launcher — kill
+  the launching client, then re-probe the job. A scope keeps running after its client exits; that
+  is the entire point, and it is cheap to prove before you rely on it.
+- Diagnose these kills from the journal, not from missing processes: `journalctl --since <time>`
+  for `oom-kill` and "The kernel OOM killer killed some processes in this unit" tells you which
+  scope was stopped and which process was the trigger.
