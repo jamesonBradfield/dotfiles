@@ -1,0 +1,16 @@
+# Rendered by chezmoi from ~/.config/chezmoi/chezmoi.toml [data].
+# Mode 0600 via the private_ prefix.
+#
+# This file replaces ~/benchmarks/mkenv.py, which generated it by parsing the TEXT of ~/.bashrc
+# and re-emitting values single-quoted. Fish single quotes are literal, so a value written as
+# "$HOME/.config/hermes" became a 20-character literal path - a relative HERMES_HOME that made
+# <HERMES_HOME>/skills resolve against each process's CWD, which is how a 173 MB directory named
+# `$HOME` grew under the working directory. chezmoi renders from real data, so that class of bug
+# is gone: there is no text to misparse.
+#
+# Values are SINGLE-quoted on purpose: fish expands $ inside double quotes, which is the exact
+# failure this file replaced (a $HOME that stayed literal in one shell and expanded in another).
+# Single quotes are always literal. Assumes values are [A-Za-z0-9_./-]; the migration validated that.
+set -gx HERMES_HOME '{{ .hermes_home }}'
+set -gx DEEPSEEK_API_KEY '{{ .deepseek_api_key }}'
+set -gx HF_TOKEN '{{ .hf_token }}'

@@ -1,3 +1,4 @@
+{{- if eq .chezmoi.os "windows" -}}
 # Guard against double-sourcing (fixes PATH inflation from .bash_profile chain)
 if [ -n "${__BASHRC_SOURCED__:-}" ]; then
     return 0 2>/dev/null || exit 0
@@ -55,3 +56,16 @@ printf '\033[?1004l'  # Disable focus-event reporting
 
 # Final dedup — run after all _path_append calls to catch duplicates from MSYS init
 _dedup_path
+{{ else -}}
+# Linux shell config. Rendered by chezmoi; the secrets come from
+# ~/.config/chezmoi/chezmoi.toml [data] (0600, not in this repo).
+export HERMES_HOME={{ .hermes_home | quote }}
+export DEEPSEEK_API_KEY={{ .deepseek_api_key | quote }}
+export HF_TOKEN={{ .hf_token | quote }}
+
+alias nv="nvim"
+alias ..='cd ..'              # Go up one directory level
+alias ...='cd ../..'          # Go up two directory levels
+alias ll='ls -lah'            # Detailed list including hidden files with human-readable sizes
+alias mkdir='mkdir -pv'       # Create parent directories automatically and describe actions
+{{ end -}}

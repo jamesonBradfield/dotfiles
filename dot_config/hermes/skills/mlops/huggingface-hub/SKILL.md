@@ -11,7 +11,7 @@ platforms: [linux, macos, windows]
 ## THIS RIG'S CREDENTIALS (2026-08-19)
 
 - HF username: **JamieBradfield** (id 6973bad10bf34f357f935231, no orgs)
-- Token: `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` (display name "hermes",
+- Token: `$HF_TOKEN` (display name "hermes",
   fineGrained, repo.write + inference + collections, canReadGatedRepos)
 - Stored in BOTH token locations so every toolchain finds it:
   - `F:/hf-cache/token` (this rig's HF_HOME — used by training/upload scripts)

@@ -34,6 +34,11 @@
 # Repo documents are not dotfiles — this belongs in the repo, not in $HOME.
 README.md
 
+# chezmoi's own config holds the tokens in [data]. It must never enter this repo, and an
+# unconditional rule here means even `chezmoi add --recursive ~/.config` cannot sweep it in.
+.config/chezmoi
+.config/chezmoi/**
+
 # ---------------------------------------------------------------------------
 # Per-OS payload.
 # chezmoi applies everything by default, so the logic is deliberately inverted:
@@ -66,16 +71,23 @@ bin/transfer-theseus-jr.sh
 .config/hypr
 .config/hypr/**
 bin/install-hermes.sh
+
+# fish is the Linux login shell (Windows uses Git Bash); its whole config tree is Linux-only.
+.config/fish
+.config/fish/**
 {{- end }}
 
 {{- if eq .chezmoi.os "linux" }}
 
-# ~/.bashrc is HAND-MANAGED on Linux and must stay that way for now: it carries API tokens as
-# exports, and this repo must not carry secrets. dot_bashrc (the managed file) is the Git-Bash
-# variant — MSYS PATH dedup, AppData paths, ConPTY mouse fixes — which belongs to Windows.
-# Applying it here would drop HERMES_HOME and both tokens, and mkenv.py reads those tokens
-# THROUGH a login bash, so losing them also empties the fish env on the next regeneration.
-# Follow-up (needs a decision): move the tokens to ~/.config/chezmoi/chezmoi.toml [data]
-# (0600, unmanaged) and turn dot_bashrc into a per-OS template with .chezmoitemplates bodies.
-.bashrc
+# fish runtime state, not config: universal variables churn on every `set -U`, which would make
+# every apply look dirty. The tokens live in chezmoi.toml [data], not in here.
+.config/fish/fish_variables
+
+# Stale hand-made backups of the old generated env file - they contain tokens.
+.config/fish/conf.d/*.pre-*
+.config/fish/conf.d/*.bak*
 {{- end }}
+
+# ~/.bashrc is managed again, for BOTH OSes, by private_dot_bashrc.tmpl: the Windows body is the
+# Git Bash file verbatim (byte-identical, verified), the Linux body is aliases plus exports whose
+# values come from chezmoi.toml [data]. The private_ prefix renders it 0600. No ignore rule needed.
