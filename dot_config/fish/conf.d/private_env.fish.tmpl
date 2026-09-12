@@ -1,7 +1,9 @@
 # Rendered by chezmoi from ~/.config/chezmoi/chezmoi.toml [data].
 # Mode 0600 via the private_ prefix.
 #
-# This file replaces ~/benchmarks/mkenv.py, which generated it by parsing the TEXT of ~/.bashrc
+# This file replaces ~/benchmarks/mkenv.py (retired; if it is still on disk, delete it - chezmoi
+# leaves a target in place when its source disappears, it does not remove it). The old generator
+# worked by parsing the TEXT of ~/.bashrc
 # and re-emitting values single-quoted. Fish single quotes are literal, so a value written as
 # "$HOME/.config/hermes" became a 20-character literal path - a relative HERMES_HOME that made
 # <HERMES_HOME>/skills resolve against each process's CWD, which is how a 173 MB directory named
