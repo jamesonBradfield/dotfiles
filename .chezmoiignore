@@ -72,6 +72,11 @@ bin/transfer-theseus-jr.sh
 .config/hypr/**
 bin/install-hermes.sh
 
+# The gitea.loc DNS fix drives systemd-resolved/NetworkManager/tailscaled and needs root: no
+# meaning on Windows. (The theseus-jr test script is deliberately NOT ignored - it is Git Bash
+# tooling and guards itself against running on the wrong OS.)
+benchmarks/gitea-loc-dns-fix.sh
+
 # fish is the Linux login shell (Windows uses Git Bash); its whole config tree is Linux-only.
 .config/fish
 .config/fish/**
