@@ -1,3 +1,4 @@
+{{- if eq .chezmoi.os "windows" -}}
 # chezmoi run_once_install-hermes.ps1
 # Provisions Hermes Agent CLI (not Desktop) on Windows.
 # SkipSetup: user runs `hermes setup` manually after.
@@ -26,3 +27,11 @@ if (Test-Path $HermesBin) {
     Write-Error "[chezmoi] Hermes installation appears to have failed — $HermesBin not found."
     exit 1
 }
+
+{{- else -}}
+#!/bin/sh
+# Not Windows: nothing to install. chezmoi forks run_ scripts directly, so the body it renders
+# here has to be a valid no-op under whatever interpreter it picks. This is valid in BOTH sh and
+# PowerShell: a `#!` line is a comment in PowerShell (# ...), and `exit 0` means the same in both.
+exit 0
+{{- end }}

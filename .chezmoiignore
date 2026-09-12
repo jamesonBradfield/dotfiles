@@ -30,3 +30,52 @@
 **/__pycache__/**
 **/.git
 **/.git/**
+
+# Repo documents are not dotfiles — this belongs in the repo, not in $HOME.
+README.md
+
+# ---------------------------------------------------------------------------
+# Per-OS payload.
+# chezmoi applies everything by default, so the logic is deliberately inverted:
+# ignore the OTHER OS's files ("ignore .work unless hostname is work-laptop").
+# Verify with:
+#   chezmoi ignored
+#   chezmoi ignored --override-data '{"chezmoi":{"os":"windows"}}'
+# ---------------------------------------------------------------------------
+{{- if ne .chezmoi.os "windows" }}
+
+# Windows-only payload: PowerShell tooling, scoop package state, Git-Bash helpers.
+# bin/transfer-theseus-jr.sh states "Run this ON theseus-jr" and uses /c/Users paths;
+# bin/scoop-sync.sh manages scoop state, which only exists on Windows.
+bin/kill-exam-distractions.ps1
+bin/oc-mode.ps1
+bin/populate-exam-processes.ps1
+bin/scoop-sync.sh
+bin/transfer-theseus-jr.sh
+.config/scoop
+.config/scoop/**
+# NOTE: run_once_install-hermes.ps1 is NOT listed here on purpose. Ignore patterns match TARGET
+# paths and a run_ script has no target, so a pattern for it does nothing. Scripts are gated by
+# their own contents instead: run_once_install-hermes.ps1.tmpl renders a no-op on non-Windows.
+{{- end }}
+
+{{- if ne .chezmoi.os "linux" }}
+
+# Linux-only payload: a Hyprland session config has no meaning on Windows, and the Linux bootstrap
+# is a managed file rather than a run_ script (see bin/executable_install-hermes.sh for why).
+.config/hypr
+.config/hypr/**
+bin/install-hermes.sh
+{{- end }}
+
+{{- if eq .chezmoi.os "linux" }}
+
+# ~/.bashrc is HAND-MANAGED on Linux and must stay that way for now: it carries API tokens as
+# exports, and this repo must not carry secrets. dot_bashrc (the managed file) is the Git-Bash
+# variant — MSYS PATH dedup, AppData paths, ConPTY mouse fixes — which belongs to Windows.
+# Applying it here would drop HERMES_HOME and both tokens, and mkenv.py reads those tokens
+# THROUGH a login bash, so losing them also empties the fish env on the next regeneration.
+# Follow-up (needs a decision): move the tokens to ~/.config/chezmoi/chezmoi.toml [data]
+# (0600, unmanaged) and turn dot_bashrc into a per-OS template with .chezmoitemplates bodies.
+.bashrc
+{{- end }}
