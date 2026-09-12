@@ -1,0 +1,37 @@
+# Files in ~/benchmarks that chezmoi should NOT copy into the dotfiles source.
+# Rationale: the scripts and docs are worth versioning (they are the rig's logic and
+# get edited), but the run artefacts are large, change constantly, and are already
+# reproducible by re-running the script that wrote them.
+
+# run artefacts
+*.log
+*.err
+*.csv
+*.samples
+*.tsv
+*.bin
+*.svg
+*.json
+*.jinja
+*.txt
+
+# benchmark result databases and per-run raw output
+results.csv
+results-*.csv
+
+# backups, snapshots, scratch
+gpu-backups/
+*.bak
+*.orig
+*.tmp
+*.part
+
+# input corpora and anything else bulky
+inputs/
+__parsed__/
+*.gguf
+
+# keep the scripts, the two design docs, and the manifest
+!*.sh
+!*.py
+!*.md

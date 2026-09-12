@@ -1,0 +1,333 @@
+# ~/benchmarks manifest
+
+Generated 2026-09-12 08:26 by manifest-gen.py - 115 scripts.
+
+Verdicts are proposals for review, not decisions. Nothing here deletes anything.
+A mention inside a .log/.csv is counted as evidence the script RAN, not as a dependency.
+
+| verdict | count | meaning |
+|---|---|---|
+| KEEP-WRAPPED | 6 | lmctl already calls it - keep as the tested path |
+| KEEP-UNIT | 2 | a systemd unit runs it - load-bearing |
+| FOLD-INTO-LMCTL | 27 | a skill or another script tells the agent to run it, but no CLI verb exists |
+| RAN-ONCE | 17 | nothing depends on it; it produced its artefact already (result is on disk) |
+| NEVER-RAN | 63 | nothing depends on it and it left no output |
+
+## KEEP-WRAPPED (6)
+
+- **abort-nvim.sh** (1,939 B, mtime 09-11 01:20)
+  - Abort the nvim ingestion (too loud). Stops the extraction load; keeps ALL state so it can resume.
+  - lmctl: .local/bin/lmctl
+  - script: benchmarks/quant-experiment.sh
+- **gguf-arch.py** (2,726 B, mtime 09-11 10:47)
+  - Dump architecture-defining metadata + tensor-shape evidence for a GGUF (dense vs MoE)."""
+  - lmctl: .local/bin/lmctl
+- **nvim-resume-monitor.py** (2,878 B, mtime 09-11 11:41)
+  - Monitor the resumed nvim ingestion to completion (reindex workspace, :9626).
+  - lmctl: .local/bin/lmctl
+  - script: benchmarks/nvim-resume.sh, benchmarks/recover-step-b.sh, benchmarks/reindex-watch.py
+  - ran, output: nvim-resume-monitor-run.log, nvim-resume-monitor.log (last 0.0d ago)
+- **nvim-rig-up.sh** (2,972 B, mtime 09-11 12:10)
+  - Dual-card extraction rig for the nvim ingestion: one model per GPU (independent, no layer split),
+  - lmctl: .local/bin/lmctl
+  - script: benchmarks/nvim-resume.sh, benchmarks/rig-bigger-ctx.sh
+- **quant-experiment.sh** (2,931 B, mtime 09-11 12:10)
+  - Quant/engine matrix for the LightRAG extraction workload.
+  - lmctl: .local/bin/lmctl
+  - script: benchmarks/v320-bench-ab.py, benchmarks/v320-wakeup.py
+  - ran, output: quant-experiment.csv (last 0.8d ago)
+- **services-restore.sh** (1,367 B, mtime 09-11 07:52)
+  - Restore the production tiers after the nvim ingestion run is finished.
+  - lmctl: .local/bin/lmctl
+  - script: benchmarks/repoint-lightrag-to-rig.sh
+
+## KEEP-UNIT (2)
+
+- **embed-truncate-proxy.py** (3,962 B, mtime 09-11 11:31)
+  - Truncating proxy in front of the embedding server.
+  - unit: .config/systemd/user/default.target.wants/embed-truncate-proxy.service, .config/systemd/user/embed-truncate-proxy.service
+  - script: benchmarks/test-embed-proxy.sh
+- **mi25-powerlimit-apply.sh** (814 B, mtime 09-10 08:51)
+  - Apply the 170 W PowerPlay table to the MI25 at boot (runtime patch, no vBIOS flash).
+  - unit: benchmarks/mi25-powerlimit.service
+
+## FOLD-INTO-LMCTL (27)
+
+- **ab-tablefree.py** (3,641 B, mtime 09-10 07:25)
+  - A/B: table Codebook10 (build-linux-vk) vs table-free arithmetic (build-arith-vk).
+  - config: benchmarks/pr-gfx900-section.md
+  - ran, output: ab-tablefree.csv (last 2.0d ago)
+- **aggregate-pr.py** (2,207 B, mtime 09-10 08:08)
+  - Aggregate all benchmark CSVs into a markdown table for the upstream PR README."""
+  - config: benchmarks/pr-gfx900-section.md
+- **dense-mtp.py** (3,088 B, mtime 09-10 08:07)
+  - Salvage dense models on the MI25 via speculation: MTP amortizes per-weight
+  - config: benchmarks/pr-gfx900-section.md
+  - ran, output: dense-mtp.csv (last 2.0d ago)
+- **fpx-matrix.py** (3,094 B, mtime 09-10 07:20)
+  - ROCmFPX gfx900 (MI25) vs RDNA3 (7700XT) characterization for upstream PR.
+  - config: benchmarks/pr-gfx900-section.md
+  - ran, output: fpx-matrix.csv (last 2.0d ago)
+- **gguf_inspect.py** (3,810 B, mtime 09-10 08:10)
+  - Minimal GGUF v3 inspector: tensor type census + truncation check.
+  - config: benchmarks/pr-gfx900-section.md
+- **kat-dual.py** (3,105 B, mtime 09-10 07:53)
+  - KAT-Coder-V2.5-Dev-MTP (18G, 35B-class MoE, MTP) across MI25+7700XT.
+  - config: benchmarks/pr-gfx900-section.md
+  - ran, output: kat-dual.csv (last 2.0d ago)
+- **kat-mtp-nmax.py** (2,844 B, mtime 09-10 07:57)
+  - MTP draft-depth sweep on the KAT dual-GPU config (best split ts 4,14).
+  - config: benchmarks/pr-gfx900-section.md
+  - ran, output: kat-mtp-nmax.csv (last 2.0d ago)
+- **llm-roundrobin-proxy.py** (2,853 B, mtime 09-11 01:10)
+  - Tiny round-robin reverse proxy for llama-server endpoints.
+  - script: benchmarks/nvim-lanes-start.sh, benchmarks/nvim-rig-relaunch.sh, benchmarks/nvim-rig-up.sh
+- **lr-leg.sh** (4,885 B, mtime 09-10 13:48)
+  - LightRAG extraction leg runner — ONE candidate per invocation, self-contained + detached.
+  - script: benchmarks/chain-hauhau.sh, benchmarks/watch-2507.sh
+- **mi25-mclk-oc.py** (2,881 B, mtime 09-10 09:07)
+  - Memory (MCLK) overclock for the MI25 via runtime pp_table patch - reversible, no flash.
+  - script: benchmarks/mi25-mclk-oc.sh
+- **mi25-ppt-limit.py** (2,563 B, mtime 09-10 08:48)
+  - Raise the MI25 power limit at RUNTIME via /sys pp_table (no vBIOS flash).
+  - script: benchmarks/mi25-ppt-limit.sh
+  - config: benchmarks/pr-gfx900-section.md
+- **mtp-bench.sh** (1,459 B, mtime 09-09 16:41)
+  - MTP A/B: GSQ-RCO IQ3_XXS-mtp on 7700XT solo (then dual), MTP off vs on
+  - script: benchmarks/mtp-mi25.sh
+- **mtp_inventory.py** (3,824 B, mtime 09-11 12:22)
+  - MTP (multi-token-prediction / nextn) head inventory across GGUF files.
+  - script: benchmarks/dl-unsloth-mtp.sh
+- **mtp_meta_check.py** (2,356 B, mtime 09-10 08:10)
+  - Compare MTP metadata vs actual MTP tensors in three files:
+  - config: benchmarks/pr-gfx900-section.md
+- **nvim-ingest.py** (3,400 B, mtime 09-11 01:14)
+  - Upload the staged nvim help markdown into the reindex workspace (via the :9626 server) in
+  - script: benchmarks/nvim-start.sh
+  - ran, output: nvim-ingest-run.log, nvim-ingest-server.log, nvim-ingest.log (last 1.3d ago)
+- **nvim-lanes-start.sh** (4,186 B, mtime 09-12 08:14)
+  - Inner starter for the dual-card extraction rig. Meant to run INSIDE the transient
+  - script: benchmarks/nvim-rig-relaunch.sh
+- **nvim-resume.sh** (3,861 B, mtime 09-11 06:49)
+  - RESUME the interrupted nvim ingestion (135 docs) in the reindex workspace.
+  - script: benchmarks/stop-ingest.sh
+  - ran, output: nvim-resume-embed.log, nvim-resume-embed2.log, nvim-resume-embed3.log (last 0.0d ago)
+- **parity-check.py** (1,811 B, mtime 09-10 07:38)
+  - Correctness/quality sanity for the record-setting config on gfx900:
+  - config: benchmarks/pr-gfx900-section.md
+- **ppt-parse.py** (3,354 B, mtime 09-10 08:47)
+  - Parse an amdgpu pp_table dump for Vega10 (ATOM_Vega10_POWERPLAYTABLE, packed).
+  - config: benchmarks/pr-gfx900-section.md
+- **probe2.py** (2,423 B, mtime 09-11 12:43)
+  - Extraction-shaped decode probe that cannot degenerate to a 1-token reply.
+  - script: benchmarks/spec-ab.sh
+- **reindex-watch.py** (7,801 B, mtime 09-12 07:44)
+  - Watch the reindex ingest for REAL progress.
+  - script: benchmarks/nvim-rig-relaunch.sh
+  - ran, output: reindex-watch.log (last 0.0d ago)
+- **salvage-formats.py** (3,595 B, mtime 09-10 08:04)
+  - Salvage experiment: is the MI25's dense-model ceiling dequant-ALU-bound or power-starved?
+  - config: benchmarks/pr-gfx900-section.md
+  - ran, output: salvage-formats.csv (last 2.0d ago)
+- **thermal-soak.py** (7,318 B, mtime 09-11 16:26)
+  - Thermal / power soak logger for the dual-GPU LLM box.
+  - script: benchmarks/v320-power.sh
+  - ran, output: thermal-soak.csv (last 2.0d ago)
+- **tune-ab.sh** (1,472 B, mtime 09-09 15:42)
+  - Tuning A/B on dual-GPU Q4_K_M 27B (baseline ~10.7 t/s)
+  - script: benchmarks/mtp-bench.sh
+- **v320-power.sh** (4,786 B, mtime 09-11 19:25)
+  - v320-power.sh - temporary (runtime-only) power-limit change on the Radeon PRO V320.
+  - script: benchmarks/v320-power-ab.sh
+  - ran, output: v320-power-ab.log (last 0.5d ago)
+- **v320-wakeup.py** (4,743 B, mtime 09-11 19:49)
+  - Sustained-load wake-up test for the V320.
+  - script: benchmarks/v320-levers-ab.sh, benchmarks/v320-power-ab.sh
+  - ran, output: v320-wakeup.samples (last 0.5d ago)
+- **vk-knobs.py** (1,880 B, mtime 09-10 07:59)
+  - Attack the MoE fixed-cost bottleneck directly: Vulkan submission knobs on the
+  - config: benchmarks/pr-gfx900-section.md
+  - ran, output: vk-knobs.csv (last 2.0d ago)
+
+## RAN-ONCE (17)
+
+- **after-170w.py** (2,633 B, mtime 09-10 08:51)
+  - Measure the 170 W cap's effect on the two reference configs, sampling clocks/power.
+  - ran, output: after-170w.csv (last 2.0d ago)
+- **chain-hauhau.sh** (1,064 B, mtime 09-10 15:07)
+  - 1. HauhauCS weights + Nail's Sharp template (reverse swap: does typing survive, do edges rise?)
+  - ran, output: chain-hauhau.log (last 1.7d ago)
+- **dl-eagle3.sh** (683 B, mtime 09-11 12:37)
+  - Pull the already-trained EAGLE3 draft head for Qwen3.6-35B-A3B (Q5_K_M, ~0.5 GB).
+  - ran, output: dl-eagle3.log (last 0.8d ago)
+- **dl-unsloth-mtp.sh** (975 B, mtime 09-11 12:30)
+  - Pull Unsloth's native-MTP 35B-A3B in stock GGUF (11.8 GB IQ2_XXS).
+  - ran, output: dl-unsloth-mtp.log (last 0.8d ago)
+- **lever-tests.py** (2,516 B, mtime 09-10 08:16)
+  - Tier-2 easy levers: zero-code config A/B on the MI25 (Vulkan1).
+  - ran, output: lever-tests.csv (last 2.0d ago)
+- **mtp-mi25.sh** (1,411 B, mtime 09-09 16:43)
+  - MI25-solo MTP test (runs after the 7700XT MTP bench)
+  - ran, output: mtp-mi25-mtp.log, mtp-mi25-nomtp.log (last 2.7d ago)
+- **mtp-test-genesis.sh** (3,117 B, mtime 09-11 12:31)
+  - MTP test on a model we ALREADY have: Genesis-V7-Q2_0_ROCMFPX (11 GB, MI25 solo, complete MTP head).
+  - ran, output: mtp-test-genesis.log (last 0.8d ago)
+- **ot-placement.py** (3,307 B, mtime 09-10 08:34)
+  - Last structural lever: per-tensor placement (-ot). Give each card the work it is good at:
+  - ran, output: ot-placement.csv (last 2.0d ago)
+- **reindex-driver.py** (6,666 B, mtime 09-10 15:43)
+  - Reindex driver: delete + re-insert the docs listed in gross-chunks-report.txt against the
+  - ran, output: reindex-driver.log (last 1.6d ago)
+- **reindex-monitor.py** (2,019 B, mtime 09-10 17:54)
+  - Monitor the reindex until every doc is accounted for. Correct completion target is the
+  - ran, output: reindex-monitor-run.log, reindex-monitor-run2.log, reindex-monitor.log (last 1.3d ago)
+- **tiel-ctx.sh** (1,736 B, mtime 09-09 17:35)
+  - Tiel context ladder on MI25 solo + MTP: fit + empty-ctx decode speed at 32K/64K/128K/256K
+  - ran, output: tiel-ctx-131072.log, tiel-ctx-262144.log, tiel-ctx-65536.log (last 2.6d ago)
+- **tier3-spec.py** (4,183 B, mtime 09-10 08:21)
+  - Tier-3: our fork's untested speculative-decoding knobs on the best dual config.
+  - ran, output: tier3-spec.csv (last 2.0d ago)
+- **v320-hbm-watch.py** (3,929 B, mtime 09-12 07:38)
+  - Live HBM-temperature-vs-memory-clock correlator, for the "the VRAM is overheating so it
+  - ran, output: v320-hbm-watch.csv, v320-hbm-watch.log (last 0.0d ago)
+- **v320-levers-ab.sh** (8,478 B, mtime 09-11 20:56)
+  - v320-levers-ab.sh - ONE-SHOT unattended A/B of every remaining performance lever on the V320.
+  - ran, output: v320-levers-ab.log (last 0.5d ago)
+- **v320-power-ab.sh** (6,117 B, mtime 09-11 20:37)
+  - v320-power-ab.sh - actually test the higher power limit, safely.
+  - ran, output: v320-power-ab.log (last 0.5d ago)
+- **watch-2507.sh** (1,433 B, mtime 09-10 14:23)
+  - Wait for the Qwen3-30B-A3B-Instruct-2507 downloads, then run each through the leg harness.
+  - ran, output: watch-2507.log (last 1.7d ago)
+- **watch-blower-fix.sh** (1,223 B, mtime 09-10 18:04)
+  - Wait for the MI25 blower fix to be applied (fan7 -> profile 0d82ba6e = "Case GPU (Balanced)",
+  - ran, output: watch-blower-fix.log (last 1.6d ago)
+
+## NEVER-RAN (63)
+
+- **ab-queries.py** (2,506 B, mtime 09-11 01:10)
+  - Fair graph A/B: identical queries, mode, and LLM; only the workspace differs."""
+- **ab-setup.sh** (1,813 B, mtime 09-11 01:03)
+  - Fair retrieval A/B: BOTH servers answer with the same LLM (llama-swap's Dirk 9B), same queries,
+- **bench-round1.sh** (2,144 B, mtime 09-09 15:19)
+  - Round-1 benchmark matrix: per-card curves + dual-GPU splits, all models on disk
+- **bench-tiel.sh** (1,677 B, mtime 09-09 16:56)
+  - Tiel-Coder-35B-A3B IQ3_XXS bench: dual-GPU (primary Q) + MI25-solo + 7700XT attempt
+- **bugrepro-mtpq2.py** (1,055 B, mtime 09-10 07:57)
+  - Reproduce the fatal load failure of Qwen3.6-35B-A3B-MTP-Q2_0_ROCMFPX on both devices
+- **build-fork-quantize.sh** (1,762 B, mtime 09-11 11:18)
+  - Build llama-quantize from the ROCmFPX fork on Linux (the piece that can emit ROCMFP4/ROCMFPX types).
+- **cc-uid-id.py** (3,713 B, mtime 09-10 17:46)
+  - Reverse CoolerControl's device-UID formula from known (device, uid) pairs, then apply it
+- **compare-legs.py** (1,342 B, mtime 09-10 14:03)
+  - ns = {'g': 'http://graphml.graphdrawing.org/xmlns'}
+- **ctx-ceiling.sh** (1,655 B, mtime 09-10 11:23)
+  - Find the largest ctx that fits MI25-solo Tiel+MTP without GTT spill
+- **dfl-brain-loadtest.sh** (2,364 B, mtime 09-10 09:24)
+  - DFL brain cold/warm load test after the NVMe move.
+- **dl-eagle3-specdrift.sh** (791 B, mtime 09-11 12:38)
+  - Pull the second EAGLE3 draft candidate (0.2B, safetensors) - whole repo, it is tiny.
+- **eagle3-test.sh** (3,578 B, mtime 09-11 12:37)
+  - EAGLE3 draft test: does an already-trained draft head (COCO-caption trained) accept on OUR workload?
+- **embed-restart-8k.sh** (3,105 B, mtime 09-11 11:27)
+  - Re-size the dedicated embedding server for the inputs LightRAG actually sends it.
+- **embed-status.py** (1,765 B, mtime 09-11 10:02)
+  - Embedding-tier status: realistic batch latency against :8096 + the run's chunk rate."""
+- **gguf-check.py** (5,731 B, mtime 09-12 08:12)
+  - Structural GGUF check: magic, version, and whether the tensor table's declared
+- **gguf-dump-kv.py** (1,512 B, mtime 09-10 14:41)
+  - Dump a GGUF's chat_template (or any string KV) to a file."""
+- **gguf-template-reader.py** (2,361 B, mtime 09-10 14:40)
+  - Read GGUF metadata KVs (chat_template etc.) without loading the model."""
+- **graph-corpus-overlap.py** (3,036 B, mtime 09-11 11:23)
+  - Corpus composition + cross-corpus entity collisions in the reindex workspace.
+- **graph-vector-gap.py** (1,702 B, mtime 09-11 11:40)
+  - Real integrity gap: graph entities (by NAME) vs entity vector records (by entity_name)."""
+- **hip-ab.sh** (1,309 B, mtime 09-09 17:16)
+  - HIP vs Vulkan head-to-head on the MI25 (ROCm0) + 7700XT (ROCm1)
+- **hip-vs-vulkan-recheck.sh** (1,051 B, mtime 09-10 10:14)
+  - HIP (just built, ROCm 7.2.4 / gfx900+gfx1101) vs Vulkan, per card, same model, same session.
+- **hwmon-map.sh** (3,761 B, mtime 09-12 07:43)
+  - hwmon-map.sh - which hwmonN belongs to which GPU, and which sensor each fan follows.
+- **kick-reindex.sh** (720 B, mtime 09-10 18:11)
+  - Kick the interrupted reindex docs and confirm the pipeline actually starts.
+- **laurent-build-ab.sh** (3,527 B, mtime 09-10 08:17)
+  - Laurent-fork A/B on gfx900: build vulkan/qwen4exp-rocmfpx, then compare against our fork.
+- **lightrag-ab.sh** (2,816 B, mtime 09-10 11:29)
+  - LightRAG extraction A/B: Tiel vs gpt-oss-20b vs Nail on the same 2 hard docs.
+- **lightrag-ab2.sh** (3,231 B, mtime 09-10 11:30)
+  - LightRAG extraction A/B v2: robust status_counts polling.
+- **lr-ab3.sh** (3,810 B, mtime 09-10 12:15)
+  - LightRAG extraction A/B v3 — isolated working dir per candidate (storage lives in the working dir root).
+- **lr-ab4.sh** (4,838 B, mtime 09-10 12:56)
+  - LightRAG extraction A/B v4 — DEDICATED llama-server per candidate (bypasses llama-swap entirely,
+- **manifest-gen.py** (8,194 B, mtime 09-12 08:26)
+  - Build MANIFEST.md + manifest.json for ~/benchmarks: what each script is, whether
+- **mclk-parse.py** (1,443 B, mtime 09-10 09:00)
+  - Parse the Vega10 MCLK dependency table from a pp_table dump and show the OC headroom.
+- **mclk-test.py** (3,112 B, mtime 09-10 09:03)
+  - MCLK OC diagnostic at 1000 MHz (was 945). Three configs, each with an MCLK sampler:
+- **mi25-mclk-oc.sh** (1,438 B, mtime 09-10 09:07)
+  - MI25 HBM2 (MCLK) overclock - runtime, reversible, no flash.
+- **mi25-power-test.sh** (2,437 B, mtime 09-10 08:04)
+  - Is the MI25 power/clock-starved? Decisive test, no flashing.
+- **mi25-ppt-limit.sh** (1,073 B, mtime 09-10 08:48)
+  - Convenience wrapper: raise MI25 power limit at runtime.  sudo bash ~/benchmarks/mi25-ppt-limit.sh [watts]
+- **mi25-vbios-backup.sh** (1,389 B, mtime 09-10 08:40)
+  - MI25 VBIOS backup - run BEFORE any flash attempt. Root required: sudo bash /tmp/mi25-vbios-backup.sh
+- **mi25-vbios-inspect.sh** (2,897 B, mtime 09-10 08:40)
+  - MI25 VBIOS: INSPECT + BACKUP ONLY (no writes to the card). Run: sudo bash ~/benchmarks/mi25-vbios-inspect.sh
+- **mtp-test-unsloth.sh** (3,119 B, mtime 09-11 12:35)
+  - A/B the Unsloth native-MTP 35B-A3B (stock format, MI25 solo) WITH and WITHOUT MTP.
+- **nvim-help-to-md.py** (3,524 B, mtime 09-10 18:25)
+  - Convert Neovim runtime help (*.txt, Vim help format) into LightRAG-friendly markdown,
+- **nvim-rig-relaunch.sh** (6,800 B, mtime 09-12 08:14)
+  - Bring the dual-card extraction rig + the reindex ingest back up after the 08:07 OOM
+- **nvim-start.sh** (1,946 B, mtime 09-11 01:14)
+  - Point the reindex workspace's LightRAG (9626) at the dual-card round-robin proxy, verify the rig,
+- **nvme-models-partition.sh** (2,148 B, mtime 09-10 09:16)
+  - Create a fast NVMe partition for models in the existing 93 GiB unallocated gap.
+- **park-reindex.sh** (1,990 B, mtime 09-10 18:04)
+  - Park the reindex safely while the MI25 blower is fixed:
+- **plot.py** (3,947 B, mtime 09-09 15:35)
+  - Parse llama-bench JSON results into CSV + SVG chart. Stdlib only."""
+- **promote-reindex.sh** (2,820 B, mtime 09-11 01:12)
+  - Promote the reindexed workspace into production LightRAG.
+- **quant-experiment-extra.sh** (1,573 B, mtime 09-11 12:04)
+  - Extra cells for the quant matrix, run AFTER the main bench exits (never concurrently - two loads
+- **recover-step-a.sh** (3,796 B, mtime 09-11 11:39)
+  - Step A of the recovery: put the truncating proxy in the path and bring the reindex workspace back up.
+- **recover-step-b.sh** (2,165 B, mtime 09-11 11:41)
+  - Step B: resume the 87 failed nvim docs now that embeddings go through the truncating proxy.
+- **reindex-prep.sh** (4,171 B, mtime 09-10 17:47)
+  - Reindex prep: snapshot the production LightRAG workspace into /home/jamesontb/reindex-work,
+- **repoint-lightrag-to-rig.sh** (2,076 B, mtime 09-11 07:52)
+  - Point production LightRAG (:9621) at the EXTRACTION RIG instead of llama-swap.
+- **retrieval-ab.sh** (3,047 B, mtime 09-11 01:00)
+  - Retrieval A/B: production (:9621, original 9B extraction) vs reindexed (:9626, HauhauCS).
+- **rig-bigger-ctx.sh** (2,830 B, mtime 09-11 11:49)
+  - Give the extractors a 16K window per request instead of 8K, at ZERO VRAM cost.
+- **rocmfpx-test.sh** (900 B, mtime 09-10 07:10)
+  - ROCmFPX on MI25 vs 7700XT — the question: does the ROCMFP4 float layout beat IQ-class
+- **scan.py** (872 B, mtime 09-10 13:02)
+  - File-based scanner: the pattern never appears in this tool's command line.
+- **scan2.py** (773 B, mtime 09-10 13:37)
+  - me = os.getpid(); mine = {me}; p = me
+- **soak-report.py** (870 B, mtime 09-10 08:57)
+  - rows = list(csv.DictReader(open('/home/jamesontb/benchmarks/thermal-soak.csv')))
+- **spec-ab.sh** (2,878 B, mtime 09-11 12:45)
+  - Speculative-decoding A/B on the MI25, measured through /completion (raw) and the server's own
+- **stop-ingest.sh** (4,655 B, mtime 09-11 16:30)
+  - stop-ingest.sh - cleanly stop the nvim-corpus reindex ingest, keep production intact.
+- **test-embed-proxy.sh** (2,454 B, mtime 09-11 11:31)
+  - Prove the truncating proxy works, WITHOUT touching the live stack:
+- **tiel-cliff.sh** (1,612 B, mtime 09-09 17:37)
+  - Isolate the Tiel ctx speed cliff on MI25: 32K baseline, 64K w/ variants
+- **tiel-ctx-clean.sh** (1,514 B, mtime 09-09 17:42)
+  - Clean ctx ladder: kills any resident llama-server first (llama-swap ttl causes spill contamination)
+- **v320-bench-ab.py** (4,736 B, mtime 09-11 19:30)
+  - Bench the V320 (card1) on the Genesis Q2_0_ROCMFPX file using the exact same flags
+- **v320-clocks.sh** (4,916 B, mtime 09-11 20:24)
+  - v320-clocks.sh - steer the V320's GPU clock governor using the DOCUMENTED amdgpu interfaces.
+- **vdb-inspect.py** (1,707 B, mtime 09-11 11:26)
+  - Inspect the nano-vectordb entities store for the dimension anomaly that broke the upsert."""

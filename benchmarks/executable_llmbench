@@ -1,0 +1,627 @@
+#!/usr/bin/env python3
+"""llmbench — model-agnostic llama.cpp benchmark CLI for this rig (7700XT V0 + MI25 V1).
+
+Examples:
+  llmbench bench model.gguf                     # auto: run every device config that fits
+  llmbench bench model.gguf --devices both      # only dual-GPU layer split
+  llmbench bench model.gguf --devices v0 --mtp  # solo fast card + embedded MTP (llama-server path)
+  llmbench bench model.gguf --p 6144 --n 128    # the LightRAG extraction profile (real prompt depth)
+  llmbench bench model.gguf --dry-run           # show the row it WOULD write, touch nothing
+  llmbench list                                  # show results DB
+  llmbench fit model.gguf                        # where it fits + why
+
+Results: CSV db in ~/benchmarks/results.csv; raw llama-bench json per run in ~/benchmarks/.
+
+WHY the schema is fixed and wide (learned the hard way):
+  * card x format interaction dominates: the SAME file can run 34.02 t/s on the MI25 (Vulkan1) and
+    97.59 t/s on the 7700XT (Vulkan0), so `device` is part of the measurement, never metadata.
+  * depth changes the answer: prefill moves ~4x between 512 and 6144 prompt tokens, and this build's
+    llama-bench has no -c (it derives ctx from p+n+d), so prompt_n/gen_n/depth_n are recorded as measured.
+  * flags ARE the number: spec type, kv types and ctx decide it, so they are columns.
+  * residency decides whether the number is real: a lane can run at 73% of spec while carrying
+    ~1.6 GiB in GTT (shared host memory) with no error anywhere. Sampled DURING the run, because
+    llama-bench frees the model before it exits (post-run VRAM reads prove nothing).
+  * the engine decides which files even load: ROCMFPX/ROCMFP4 need the fork build; stock errors out.
+"""
+import argparse, csv, json, os, re, shlex, shutil, subprocess, sys, threading, time, datetime, urllib.request
+
+OUT = os.path.expanduser("~/benchmarks")
+DB = os.path.join(OUT, "results.csv")
+# USABLE is GiB (binary). File sizes arrive as decimal GB, so every comparison goes through
+# file_size_gib() - mixing the two understates the requirement by ~7%, and a fit gate that lies
+# in either direction is worse than no gate.
+# Measured usable VRAM (GiB) with desktop live: v0 10.2 (browser open), v1 15.4
+USABLE = {"v0": 10.2, "v1": 15.4}
+GIB = 2 ** 30
+MARGIN_GIB = 1.2       # compute buffers + KV slop we cannot derive exactly - admitted, not hidden
+CONTAM_GTT_GIB = 0.5   # sharing host memory above this: the row is not trustworthy
+CONTAM_VRAM_PCT = 0.95  # pinned against the ceiling: same verdict
+CONTAM_SWAP_GROWTH_GB = 0.5
+DEVNAMES = {"v0": "Vulkan0", "v1": "Vulkan1", "both": "Vulkan0,Vulkan1"}
+FORK_BIN = "/mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin"
+STOCK_BIN = ""  # "" = $PATH
+# drm numbering verified on this box: card1 = MI25 (15.98 GiB), card2 = 7700XT (11.98 GiB)
+CARDS = {"card1": "MI25", "card2": "7700XT"}
+MTP_DRAFT = None  # embedded-MTP files need no draft arg
+
+# Fixed column order. Every row is written against THIS list (restval="" / extrasaction="ignore")
+# so a new field can never again drift the header out of sync with the rows.
+SCHEMA = ["ts", "tag", "hypothesis", "model", "format", "arch", "device", "mtp", "spec", "test",
+          "tps_mean", "tps_min", "tps_max", "reps", "pp_tps", "acceptance",
+          "prompt_n", "gen_n", "depth_n", "ctx", "kv_k", "kv_v",
+          "params_b", "weights_gib", "kv_gib_pred", "kv_src", "footprint_gib", "size_gb",
+          "free_vram_gib", "free_gtt_gib", "host_avail_gb", "host_swap_gb", "host_swap_max_gb",
+          "vram_max_gib", "gtt_max_gib", "contaminated", "storage", "engine", "flags", "err"]
+
+# Fork-only weight formats: the stock build cannot load these at all.
+FORK_FORMATS = re.compile(r"ROCMFPX|ROCMFP4|ROCMFP", re.I)
+FORMAT_RE = re.compile(r"(IQ\d_[A-Z]+|Q\d_\d_ROCMFP[A-Z_]*|ROCMFP4[A-Z_]*|Q\d_K_[A-Z]+|Q\d_K|Q\d_\d|Q\d_0|TQ\d_\d|BF16|F16|F32)")
+
+
+def model_label(path):
+    return os.path.basename(path).replace(".gguf", "")[:40]
+
+
+def file_size_gb(path):
+    """Decimal GB - for display and for the size_gb column."""
+    return os.path.getsize(path) / 1e9
+
+
+def file_size_gib(path):
+    """Binary GiB - the only unit allowed in fit arithmetic."""
+    return os.path.getsize(path) / GIB
+
+
+def format_of(path):
+    """Weight format from the filename — the thing that actually predicts speed on this rig."""
+    m = FORMAT_RE.search(os.path.basename(path))
+    return m.group(1) if m else ""
+
+
+def fits(path, device):
+    """Pre-run ESTIMATE only (GiB vs GiB). The real gate reads live free VRAM before each cell."""
+    return file_size_gib(path) + MARGIN_GIB <= USABLE[device]
+
+
+def auto_devices(path, want_mtp):
+    gib = file_size_gib(path)
+    devs = []
+    if want_mtp or gib + MARGIN_GIB <= USABLE["v0"]:
+        devs.append("v0")
+    if gib + MARGIN_GIB <= USABLE["v1"]:
+        devs.append("v1")
+    devs.append("both")  # dual split handles anything <= ~27GiB; llama-bench errors cleanly if not
+    return devs
+
+
+def pick_bin(model, override=None):
+    """Fork build for fork-only formats, stock otherwise. Engine id is recorded either way."""
+    if override:
+        return override
+    if FORK_FORMATS.search(os.path.basename(model)) and os.path.isdir(FORK_BIN):
+        return os.path.join(FORK_BIN, "llama-bench")
+    return "llama-bench"
+
+
+def engine_id(binary):
+    """Which code produced the number: 'fork f10e653 b257', 'stock b10705', or 'stock bin:1a2b3c4d'.
+
+    This build's llama-bench has no --version (it prints usage to stderr), so try the sibling
+    llama-server (same build tree), then fall back to hashing the binary. An attributed row beats
+    a pretty one - the engine decides which quant formats can even load.
+    """
+    import hashlib
+    binary = shutil.which(binary) or binary  # bare "llama-bench" needs resolving to hash/attribute it
+    d = os.path.dirname(binary)
+    txt = ""
+    for cand in ([os.path.join(d, "llama-server")] if d else []) + [binary]:
+        try:
+            out = subprocess.run([cand, "--version"], capture_output=True, text=True, timeout=30)
+            t = (out.stdout or "") + (out.stderr or "")
+        except Exception:
+            continue
+        if "usage:" not in t and "version" in t.lower():
+            txt = t
+            break
+    tag = "fork" if binary.startswith(FORK_BIN) else "stock"
+    build = re.search(r"build[ ](\d+)", txt)
+    commit = re.search(r"commit[ ]([0-9a-f]{7,})", txt)
+    bits = [x for x in [commit.group(1)[:7] if commit else "", f"b{build.group(1)}" if build else ""] if x]
+    if bits:
+        return f"{tag} " + " ".join(bits)
+    try:
+        h = hashlib.sha256(open(binary, "rb").read(1 << 20)).hexdigest()[:8]
+        return f"{tag} bin:{h}"
+    except Exception:
+        return tag
+
+
+def residency():
+    """Per-card VRAM + GTT (shared host memory) used, right now."""
+    snap = {}
+    for card, name in CARDS.items():
+        d = f"/sys/class/drm/{card}/device"
+        try:
+            v = int(open(f"{d}/mem_info_vram_used").read())
+            g = int(open(f"{d}/mem_info_gtt_used").read())
+            snap[name] = (v / 2**30, g / 2**30)
+        except Exception:
+            snap[name] = (0.0, 0.0)
+    return snap
+
+
+class ResidencySampler:
+    """Sample VRAM/GTT *while* the bench runs and keep the maxima.
+
+    Post-run reads are worthless: llama-bench frees the model before exiting, so a spill is only
+    visible mid-run. A lane carrying GiBs in GTT is running below spec with no error logged.
+    """
+
+    def __init__(self, interval=2.0):
+        self.interval, self.maxima, self._stop = interval, {}, False
+        self.baseline, self.host_base, self.host_swap_max = {}, (0.0, 0.0), 0.0
+
+    def __enter__(self):
+        # baseline (SUPPLY) is kept separate from maxima (DEMAND): a row without both cannot be
+        # re-judged later, and a row that cannot be judged is not evidence.
+        self.baseline = residency()
+        self.maxima = {k: v for k, v in self.baseline.items()}
+        self.host_base = host_mem()
+        self.host_swap_max = self.host_base[1]
+
+        def loop():
+            while not self._stop:
+                for k, (v, g) in residency().items():
+                    pv, pg = self.maxima.get(k, (0.0, 0.0))
+                    self.maxima[k] = (max(pv, v), max(pg, g))
+                self.host_swap_max = max(self.host_swap_max, host_mem()[1])
+                time.sleep(self.interval)
+
+        self.t = threading.Thread(target=loop, daemon=True)
+        self.t.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop = True
+        self.t.join(timeout=3)
+        return False
+
+    def flat(self):
+        v = max((s[0] for s in self.maxima.values()), default=0.0)
+        g = max((s[1] for s in self.maxima.values()), default=0.0)
+        return f"{v:.2f}", f"{g:.2f}"
+
+
+def pipeline_busy():
+    """The reindex pipeline owns both cards while it runs - benching next to it spills into GTT
+    and yields garbage with no error. Same guard as quant-experiment.sh / lmctl bench run."""
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:9626/documents/pipeline_status", timeout=8) as r:
+            return json.load(r).get("busy")
+    except Exception:
+        return None
+
+
+def run_llamabench(binary, model, device, p, n, reps, ctx, tag, extra):
+    devarg = DEVNAMES[device]
+    sm = "none" if device in ("v0", "v1") else "layer"
+    outj = os.path.join(OUT, f"auto-{tag}-{device}.json")
+    cmd = [binary, "-m", model, "-ngl", "99", "-dev", devarg, "-sm", sm,
+           "-p", str(p), "-n", str(n), "-r", str(reps), "-fa", "on", "-o", "json"] + extra
+    if ctx:
+        cmd += ["-c", str(ctx)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+    except subprocess.TimeoutExpired:
+        return None, "TIMEOUT"
+    try:
+        return json.loads(r.stdout), None
+    except json.JSONDecodeError:
+        err = (r.stderr or "").strip().splitlines()
+        return None, (err[-1][:120] if err else "no output")
+
+
+def run_serverspec(binary, model, device, p, n, tag, extra):
+    """Measure embedded speculative heads (MTP/EAGLE3) via llama-server: llama-bench cannot enable them.
+
+    Port 8093 deliberately: 8095-8099 belong to the extraction rig and 8096 is the embed server.
+    Probes /completion (raw) and reads the API's own timings - a chat-templated probe can make a
+    model emit end-of-turn immediately, yielding 0 generated tokens and a meaningless rate.
+    """
+    devarg = DEVNAMES[device]
+    port = 8093
+    logf = os.path.join(OUT, f"auto-{tag}-{device}-spec.log")
+    sm = "none" if device in ("v0", "v1") else "layer"
+    cmd = [binary, "--port", str(port), "--model", model, "-ngl", "99",
+           "-c", str(max(8192, p + n + 64)), "--parallel", "1", "--no-webui", "-fa", "on"] + extra
+    if device in ("v0", "v1"):
+        cmd += ["-dev", devarg]
+    else:
+        cmd += ["-dev", devarg, "-sm", sm]
+    proc = subprocess.Popen(cmd, stdout=open(logf, "w"), stderr=subprocess.STDOUT)
+    try:
+        for _ in range(90):
+            if proc.poll() is not None:
+                return None, "server exited early"
+            if "model loaded" in open(logf, errors="ignore").read():
+                break
+            time.sleep(3)
+        else:
+            proc.kill(); return None, "load timeout"
+        time.sleep(2)
+        # forced JSON continuation: cannot degenerate into an immediate end-of-turn
+        prompt = ('### Task\nList the entities and relationships in this sentence as JSON.\n'
+                  'Output:\n[{"entity": ') + ("- Option flag enables absolute line numbering. " * 40) + '"]}\n[{'
+        body = json.dumps({"prompt": prompt, "n_predict": n, "temperature": 0,
+                           "cache_prompt": False, "top_k": 1}).encode()
+        with ResidencySampler() as samp:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/completion", data=body,
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=1800) as resp:
+                d = json.load(resp)
+            vmax, gmax = samp.flat()
+        tm = d.get("timings", {})
+        acc = ""
+        for line in open(logf, errors="ignore"):
+            if "draft acceptance" in line:
+                acc = line.split("draft acceptance = ")[1].split(",")[0]
+        return {"tg_tps": tm.get("predicted_per_second", 0),
+                "pp_tps": tm.get("prompt_per_second", 0),
+                "prompt_n": tm.get("prompt_n", ""), "gen_n": tm.get("predicted_n", ""),
+                "acceptance": acc, "vmax": vmax, "gmax": gmax}, None
+    finally:
+        proc.kill()
+
+
+def record(tag, model, device, mtp, res, err, p, n, reps, ctx, extra, binary, dry_run=False,
+           hypothesis="", sampler=None):
+    eff_ctx = ctx or (p + n)          # llama-bench derives ctx from p+n+d; that is the real depth
+    kv_gib, kv_src = kv_pred_gib(model, eff_ctx, _flag(extra, "ctk") or "f16",
+                                 _flag(extra, "ctv") or "f16")
+    row = {"ts": datetime.datetime.now().isoformat(timespec="minutes"), "tag": tag,
+           "hypothesis": hypothesis, "model": os.path.basename(model), "format": format_of(model),
+           "device": device,
+           "mtp": bool(mtp), "spec": " ".join([x for x in extra if "spec" in x or "draft" in x]),
+           "ctx": ctx or "", "kv_k": _flag(extra, "ctk"), "kv_v": _flag(extra, "ctv"),
+           "params_b": "", "size_gb": f"{file_size_gb(model):.1f}",
+           "weights_gib": f"{file_size_gib(model):.2f}", "kv_gib_pred": kv_gib, "kv_src": kv_src,
+           "storage": storage_of(model), "contaminated": "unknown",
+           "engine": engine_id(binary), "flags": " ".join(extra)}
+    if err:
+        row["err"] = err
+        print(f"  [{device}] FAILED: {err}")
+    elif isinstance(res, list):  # llama-bench json
+        # match the depths we ACTUALLY asked for (hardcoding 64/32 broke every --n 128 run)
+        tg = [o["avg_ts"] for o in res if o.get("n_gen") == n]
+        pp = [o["avg_ts"] for o in res if o.get("n_prompt") == p]
+        m = max(res, key=lambda o: o.get("model_size", 0) or 0)
+        row.update({"test": "tg", "tps_mean": f"{sum(tg)/len(tg):.2f}" if tg else "",
+                    "tps_min": f"{min(tg):.2f}" if tg else "", "tps_max": f"{max(tg):.2f}" if tg else "",
+                    "reps": len(tg), "pp_tps": f"{sum(pp)/len(pp):.1f}" if pp else "",
+                    "prompt_n": p, "gen_n": n, "depth_n": m.get("n_depth", ""),
+                    "arch": m.get("model_type", ""), "params_b": m.get("model_n_params", "")})
+        print(f"  [{device}] tg {row['tps_mean']:>7} ({row['tps_min']}-{row['tps_max']}, n={row['reps']})"
+              f" pp {row['pp_tps']} @ p={p}")
+    else:  # server spec dict
+        row.update({"test": "tg", "tps_mean": f"{res['tg_tps']:.2f}", "reps": 1,
+                    "pp_tps": f"{res['pp_tps']:.1f}", "acceptance": res.get("acceptance", ""),
+                    "prompt_n": res.get("prompt_n", ""), "gen_n": res.get("gen_n", ""),
+                    "vram_max_gib": res.get("vmax", ""), "gtt_max_gib": res.get("gmax", "")})
+        print(f"  [{device}+spec] tg {row['tps_mean']:>7}  accept {row['acceptance']}"
+              f"  VRAM/GTT {row.get('vram_max_gib','')}/{row.get('gtt_max_gib','')}")
+    # --- TRACEABILITY: store the INPUTS (demand + supply), not just a verdict, so any later reader
+    # can re-judge this row. Demand = weights + predicted KV; supply = measured free at run start.
+    names = ["7700XT"] if device == "v0" else ["MI25"] if device == "v1" else list(CARDS.values())
+    tot = vram_totals()
+    if sampler:
+        vmax = max((sampler.maxima.get(n, (0.0, 0.0))[0] for n in names), default=0.0)
+        gmax = max((sampler.maxima.get(n, (0.0, 0.0))[1] for n in names), default=0.0)
+        freev = min((tot[n][0] - sampler.baseline.get(n, (0.0, 0.0))[0] for n in names), default=0.0)
+        freeg = min((tot[n][1] - sampler.baseline.get(n, (0.0, 0.0))[1] for n in names), default=0.0)
+        foot = sum(max(0.0, sampler.maxima.get(n, (0.0, 0.0))[0]
+                       - sampler.baseline.get(n, (0.0, 0.0))[0]) for n in names)
+        row.update({"free_vram_gib": f"{freev:.2f}", "free_gtt_gib": f"{freeg:.2f}",
+                    "footprint_gib": f"{foot:.2f}",
+                    "host_avail_gb": sampler.host_base[0], "host_swap_gb": sampler.host_base[1],
+                    "host_swap_max_gb": round(sampler.host_swap_max, 2)})
+        if not row.get("vram_max_gib"):
+            row["vram_max_gib"] = f"{vmax:.2f}"
+        if not row.get("gtt_max_gib"):
+            row["gtt_max_gib"] = f"{gmax:.2f}"
+    # --- CONTAMINATION VERDICT: derived, mechanical, and re-derivable from the columns above.
+    if row.get("vram_max_gib") or row.get("gtt_max_gib"):
+        vt = min((tot[n][0] for n in names), default=0.0)
+        g = float(row.get("gtt_max_gib") or 0)
+        v = float(row.get("vram_max_gib") or 0)
+        grew = float(row.get("host_swap_max_gb") or 0) - float(row.get("host_swap_gb") or 0)
+        row["contaminated"] = ("contaminated"
+                               if (g > CONTAM_GTT_GIB or (vt and v > CONTAM_VRAM_PCT * vt)
+                                   or grew > CONTAM_SWAP_GROWTH_GB) else "clean")
+    if dry_run:
+        print("  DRY-RUN row (not written):")
+        for k in SCHEMA:
+            if row.get(k, "") != "":
+                print(f"    {k:14} {row[k]}")
+        return
+    # A DB written by an older/other schema cannot take these rows: DictWriter appends N fields
+    # under a stale header and corrupts every subsequent read (this is exactly how the 7-col-header /
+    # 14-field-row mess happened). Rotate the old file aside instead of writing into it.
+    if os.path.exists(DB):
+        with open(DB, newline="") as f:
+            head = f.readline().strip()
+        if head and head.split(",") != SCHEMA:
+            arch = f"{DB}.pre-schema-{datetime.datetime.now():%Y%m%d-%H%M%S}"
+            os.rename(DB, arch)
+            print(f"  rotated old results DB -> {os.path.basename(arch)} (header did not match schema)")
+    new = not os.path.exists(DB)
+    with open(DB, "a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=SCHEMA, restval="", extrasaction="ignore")
+        if new:
+            w.writeheader()
+        w.writerow(row)
+
+
+def vram_totals():
+    """Total VRAM/GTT per card in GiB - needed to turn 'used' into 'free'."""
+    out = {}
+    for card, name in CARDS.items():
+        d = f"/sys/class/drm/{card}/device"
+        try:
+            out[name] = (int(open(f"{d}/mem_info_vram_total").read()) / GIB,
+                         int(open(f"{d}/mem_info_gtt_total").read()) / GIB)
+        except Exception:
+            out[name] = (0.0, 0.0)
+    return out
+
+
+def host_mem():
+    """(available GB, swap used GB). Two 12 GB mmap'd models + LightRAG + a browser on 32 GB put
+    3.9 GB into swap with ~20 major faults/s - that contaminates a bench even when VRAM has room."""
+    avail = swap = 0.0
+    total = 0.0
+    try:
+        for line in open("/proc/meminfo"):
+            if line.startswith("MemAvailable:"):
+                avail = int(line.split()[1]) / 1048576
+            elif line.startswith("SwapTotal:"):
+                total = int(line.split()[1]) / 1048576
+            elif line.startswith("SwapFree:"):
+                swap = total - int(line.split()[1]) / 1048576
+    except Exception:
+        pass
+    return round(avail, 2), round(swap, 2)
+
+
+def storage_of(path):
+    """nvme | sata | usb - load time lives on this axis (9.7 s / ~30 s / 216 s measured)."""
+    try:
+        rp = os.path.realpath(path)
+        mnt_best, dev_best = "", ""
+        for line in open("/proc/mounts"):
+            p = line.split()
+            if len(p) < 3:
+                continue
+            m = p[1].replace("\\040", " ")          # p[1] is the MOUNT POINT; p[2] is the fstype
+            if rp.startswith(m) and len(m) > len(mnt_best):
+                mnt_best, dev_best = m, p[0]
+        if not mnt_best:
+            return "unknown"
+        if dev_best.startswith("/dev/nvme"):
+            return "nvme"
+        if dev_best.startswith("/dev/sd"):
+            blk = os.path.basename(dev_best).rstrip("0123456789")
+            link = subprocess.run(["readlink", "-f", f"/sys/block/{blk}"], capture_output=True,
+                                  text=True).stdout
+            return "usb" if "/usb" in link else "sata"
+        return "other"
+    except Exception:
+        return "unknown"
+
+
+def _gguf_meta(path):
+    """Minimal GGUF metadata reader (kv pairs only, no tensors) - cheap enough on a 19 GB file."""
+    import struct
+
+    def rd(f, t):
+        if t == 8:
+            n = struct.unpack("<Q", f.read(8))[0]
+            return f.read(n).decode("utf-8", "replace")
+        if t in (0, 1, 7):
+            return struct.unpack("<B", f.read(1))[0]
+        if t in (2, 3):
+            return struct.unpack("<H", f.read(2))[0]
+        if t in (4, 5, 6):
+            return struct.unpack("<I" if t == 4 else "<i" if t == 5 else "<f", f.read(4))[0]
+        if t in (10, 11, 12):
+            return struct.unpack("<Q" if t == 10 else "<q" if t == 11 else "<d", f.read(8))[0]
+        if t == 9:
+            et = struct.unpack("<I", f.read(4))[0]
+            n = struct.unpack("<Q", f.read(8))[0]
+            return [rd(f, et) for _ in range(n)]
+        raise ValueError(t)
+
+    with open(path, "rb") as f:
+        if f.read(4) != b"GGUF":
+            return {}
+        struct.unpack("<I", f.read(4))[0]
+        struct.unpack("<Q", f.read(8))[0]          # tensor count
+        n_kv = struct.unpack("<Q", f.read(8))[0]
+        out = {}
+        for _ in range(n_kv):
+            k = rd(f, 8)
+            t = struct.unpack("<I", f.read(4))[0]
+            try:
+                out[k] = rd(f, t)
+            except Exception:
+                break
+        return out
+
+
+# Fallback KV when a GGUF does not declare a textbook attention shape (this family is a
+# Gated-DeltaNet hybrid): Ki per token, measured on this box.
+ARCH_KV_KIB_PER_TOK = {"qwen35moe": 27, "qwen3moe": 24, "qwen3next": 27}
+DTYPE_BYTES = {"f32": 4, "f16": 2, "bf16": 2, "q8_0": 1.0625, "q5_1": 0.6875, "q5_0": 0.625,
+               "q4_1": 0.5625, "q4_0": 0.5625, "iq4_nl": 0.5625, "turbo4": 0.5625, "turbo3": 0.4375}
+_META_CACHE = {}
+
+
+def kv_pred_gib(path, ctx, kv_k="f16", kv_v="f16"):
+    """Predicted KV footprint for THIS model at THIS context -> (GiB, source).
+
+    source='meta' when the GGUF declares the attention shape, 'empirical' when we fall back to the
+    measured per-arch figure, 'none' when we cannot say. Prediction gates admission; the measured
+    footprint_gib afterwards is what corrects the model.
+    """
+    meta = _META_CACHE.get(path)
+    if meta is None:
+        try:
+            meta = _gguf_meta(path)
+        except Exception:
+            meta = {}
+        _META_CACHE[path] = meta
+    arch = meta.get("general.architecture", "")
+    p = f"{arch}."
+    layers = meta.get(p + "block_count") or 0
+    kvh = meta.get(p + "attention.head_count_kv")
+    if isinstance(kvh, list):
+        kvh = kvh[0] if kvh else 0
+    kl = meta.get(p + "attention.key_length")
+    vl = meta.get(p + "attention.value_length")
+    # HYBRID CORRECTION: a model with full_attention_interval=N keeps a growing KV cache on only
+    # 1 block in N (the rest are Gated-DeltaNet / linear). Charging all blocks over-counts by ~N,
+    # which is what a fit gate must never do.
+    interval = meta.get(p + "full_attention_interval") or 1
+    try:
+        attn_layers = max(1, int(layers // interval)) if int(interval) > 1 else layers
+    except Exception:
+        attn_layers = layers
+    if layers and kvh and kl and vl:
+        per_tok = attn_layers * kvh * (kl * DTYPE_BYTES.get(kv_k, 2) + vl * DTYPE_BYTES.get(kv_v, 2))
+        return round(per_tok * ctx / GIB, 3), ("meta+hybrid" if attn_layers != layers else "meta")
+    kib = ARCH_KV_KIB_PER_TOK.get(arch)
+    if kib:
+        return round(kib * 1024 * ctx / GIB, 3), "empirical"
+    return 0.0, "none"
+
+
+def _flag(extra, name):
+    for i, x in enumerate(extra):
+        if x in (f"-{name}", f"--cache-type-{'k' if name == 'ctk' else 'v'}", "--cache-type-k" if name == "ctk" else "--cache-type-v"):
+            return extra[i + 1] if i + 1 < len(extra) else ""
+        if x.startswith(f"--cache-type-{'k' if name == 'ctk' else 'v'}="):
+            return x.split("=", 1)[1]
+    return ""
+
+
+def cmd_bench(args):
+    busy = pipeline_busy()
+    if busy:
+        print(f"  reindex pipeline busy: {busy}")
+        if not args.force:
+            print("  REFUSING: benching next to a resident extractor spills into GTT and yields garbage.")
+            print("  Stop the ingest (bash ~/benchmarks/abort-nvim.sh) or pass --force.")
+            return 1
+    if not args.no_kill and not args.dry_run:
+        subprocess.run(["pkill", "-x", "llama-server"], capture_output=True)
+        time.sleep(3)
+    tag = args.tag or "bench"
+    for model in args.models:
+        if not os.path.exists(model):
+            print(f"MISSING: {model}"); continue
+        binary = pick_bin(model, args.bin)
+        print(f"== {os.path.basename(model)} ({file_size_gb(model):.1f}GB, {format_of(model) or '?'})")
+        print(f"   engine: {engine_id(binary)}   p={args.p} n={args.n} reps={args.reps}")
+        devs = args.devices or auto_devices(model, args.mtp)
+        # FIT GATE - measured, not estimated: derive the requirement from the model's own metadata
+        # and compare against live free memory on the card(s) this cell will actually use.
+        kv_gib, kv_src = kv_pred_gib(model, args.ctx or (args.p + args.n),
+                                     _flag(args.extra, "ctk") or "f16",
+                                     _flag(args.extra, "ctv") or "f16")
+        need = file_size_gib(model) + kv_gib + MARGIN_GIB
+        tot = vram_totals()
+        for dev in devs:
+            names = ["7700XT"] if dev == "v0" else ["MI25"] if dev == "v1" else list(CARDS.values())
+            free_now = min((tot[n][0] - residency().get(n, (0.0, 0.0))[0]) for n in names)
+            fit = need <= free_now
+            print(f"   [{dev}] fit: need {need:.2f} GiB (weights {file_size_gib(model):.2f} + "
+                  f"kv {kv_gib:.2f}[{kv_src}] + margin {MARGIN_GIB}) vs {free_now:.2f} GiB free"
+                  f" -> {'OK' if fit else 'WOULD NOT FIT'}")
+            if not fit and not (args.force or args.force_oversize):
+                record(tag, model, dev, args.mtp, None,
+                       f"refused: need {need:.2f} > free {free_now:.2f} GiB", args.p, args.n,
+                       args.reps, args.ctx, args.extra, binary, args.dry_run,
+                       hypothesis=args.hypothesis)
+                continue
+            with ResidencySampler() as samp:
+                if args.dry_run:
+                    res, err = ([{"n_gen": args.n, "n_prompt": args.p, "avg_ts": 0.0,
+                                  "model_size": int(file_size_gb(model) * 1e9), "model_type": "?",
+                                  "model_n_params": ""}] * max(1, args.reps), None) if not args.mtp else \
+                               ({"tg_tps": 0.0, "pp_tps": 0.0, "acceptance": "dry"}, None)
+                elif args.mtp:
+                    res, err = run_serverspec(binary.replace("llama-bench", "llama-server"),
+                                              model, dev, args.p, args.n, tag, args.extra)
+                    if res:
+                        res["vmax"], res["gmax"] = samp.flat()
+                else:
+                    res, err = run_llamabench(binary, model, dev, args.p, args.n, args.reps,
+                                              args.ctx, tag, args.extra)
+            record(tag, model, dev, args.mtp, res, err, args.p, args.n, args.reps, args.ctx,
+                   args.extra, binary, args.dry_run, hypothesis=args.hypothesis, sampler=samp)
+            if not args.dry_run and res:
+                print("   peaks: " + ", ".join(f"{k} {v:.2f} GiB (GTT {g:.2f})"
+                                               for k, (v, g) in sorted(samp.maxima.items())))
+            time.sleep(2)
+
+
+def cmd_fit(args):
+    for model in args.models:
+        gb = file_size_gb(model)
+        print(f"{os.path.basename(model)}: {gb:.1f}GB file, format {format_of(model) or '?'}")
+        for dev in ("v0", "v1", "both"):
+            ok = "FITS" if gb + 1.5 <= (USABLE[dev] if dev != "both" else 27) else "no"
+            print(f"  {dev:4s} ({USABLE.get(dev, 27)}GiB usable): {ok}")
+
+
+def cmd_list(args):
+    if not os.path.exists(DB):
+        print("no results yet"); return
+    rows = list(csv.DictReader(open(DB)))
+    for r in rows[-args.last:]:
+        extra = f"mtp-accept={r['acceptance']}" if r.get("acceptance") else f"pp={r.get('pp_tps','')}"
+        res = f"vram={r['vram_max_gib']}/gtt={r['gtt_max_gib']}" if r.get("vram_max_gib") else ""
+        print(f"{r.get('ts','')}  {r.get('tag','')[:12]:12s} {r.get('model','')[:34]:34s} "
+              f"{r.get('format','')[:16]:16s} {r.get('device',''):4s} "
+              f"tg={r.get('tps_mean','?'):>7} ({r.get('tps_min','')}-{r.get('tps_max','')}) {extra} {res}")
+
+
+ap = argparse.ArgumentParser(prog="llmbench", description=__doc__,
+                             formatter_class=argparse.RawDescriptionHelpFormatter)
+sub = ap.add_subparsers(dest="cmd", required=True)
+b = sub.add_parser("bench", help="benchmark model(s)")
+b.add_argument("models", nargs="+")
+b.add_argument("--devices", nargs="+", choices=["v0", "v1", "both"], default=None)
+b.add_argument("--mtp", action="store_true", help="embedded-MTP spec decode via llama-server")
+b.add_argument("--tag", default=None)
+b.add_argument("--p", type=int, default=32)
+b.add_argument("--n", type=int, default=64)
+b.add_argument("--reps", type=int, default=5)
+b.add_argument("--no-kill", action="store_true", help="skip killing resident llama-server instances (default kills them)")
+b.add_argument("--ctx", type=int, default=None)
+b.add_argument("--extra", default="", help='extra flags as ONE quoted string, e.g. --extra "-ctk q8_0 -ctv q8_0 --spec-type draft-mtp". (Takes the whole string because flags start with "-", which nargs="*" would eat.)')
+b.add_argument("--bin", default=None, help="llama-bench binary (default: fork for ROCMFP*/ROCMFP4 files, else stock)")
+b.add_argument("--force", action="store_true", help="bench even while the reindex pipeline is busy (spill risk)")
+b.add_argument("--dry-run", action="store_true", help="print the row that would be written, touch nothing")
+b.add_argument("--hypothesis", default="", help='what this run is testing, one line, e.g. "<model> <quant> was 34 t/s but fails as X; TESTING <variant> to find whether Y"')
+b.add_argument("--force-oversize", action="store_true", help="run even if the measured fit gate says it will not fit (expect GTT spill and a contaminated row)")
+b.set_defaults(fn=cmd_bench)
+f = sub.add_parser("fit", help="where does the model fit")
+f.add_argument("models", nargs="+"); f.set_defaults(fn=cmd_fit)
+l = sub.add_parser("list", help="show results db"); l.add_argument("--last", type=int, default=25)
+l.set_defaults(fn=cmd_list)
+args = ap.parse_args()
+# normalize --extra to argv list here so every consumer downstream just reads args.extra
+# (getattr: only the bench subparser defines it)
+args.extra = shlex.split(getattr(args, "extra", "") or "") if isinstance(getattr(args, "extra", ""), str) \
+    else list(getattr(args, "extra", []) or [])
+sys.exit(args.fn(args) or 0)
