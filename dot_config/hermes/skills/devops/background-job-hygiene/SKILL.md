@@ -22,6 +22,7 @@ Use whenever a job runs for minutes-to-hours in the background: kernel/library b
 ## Persistence and restarts
 
 - Long builds belong in a persistent directory, never /tmp — tmpfs is wiped on reboot and a restart mid-job costs the full re-fetch. Check free space first; LTO builds need tens of GB.
+- **The same rule applies to throwaway GENERATORS, not just jobs — and there the loss is silent.** A one-shot script written to `/tmp`, run once, and deleted by the reboot leaves behind the artifact it produced with no way to reproduce or correct it. Real case: a `/tmp/mkenv.py` regenerated a shell env file from `~/.bashrc` source text and single-quoted an unexpanded `$HOME` into it, creating a real directory named `$HOME` (173 MB); the config outlived the generator by weeks, and the tool had to be recovered from the session transcript to fix the cause rather than the symptom. If a script writes config, dotfiles, or infrastructure that persists, the script persists too — keep it beside the thing it generates and version it.
 - A supervisor that must survive the job's restart should key off an artifact (log line, sentinel file), not a PID: PIDs are reused and `kill -0` waits break on reuse.
 - When a job legitimately needs a service restarted (e.g. a proxy reload to pick up config), restart in one call and verify readiness with a health probe in the NEXT call — never a blind sleep.
 
