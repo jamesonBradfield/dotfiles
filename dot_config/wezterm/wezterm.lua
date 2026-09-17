@@ -5,34 +5,17 @@ local config = {
 	term = "xterm-256color",
 
 	font = wezterm.font_with_fallback({
-		"Hack Nerd Font",
-		"Hack Nerd Font Mono",
+		"Monoid Nerd Font",
+		"Monoid Nerd Font Mono",
 	}),
-	font_size = 16.0,
+	font_size = 8,
 	freetype_load_flags = "NO_HINTING",
 
-	default_prog = { "C:/Program Files/Git/bin/bash.exe", "-l" },
+	default_prog = { "fish", "-l" },
 
 	color_scheme = "catppuccin-mocha",
-	use_fancy_tab_bar = false,
-	hide_tab_bar_if_only_one_tab = false,
 	tab_bar_at_bottom = false,
 	window_decorations = "RESIZE",
-
-	-- === ConPTY / Keyboard (Windows-specific) ===
-	-- WezTerm v20260622. If opencode exits with 0x80131623,
-	-- update conpty.dll + OpenConsole.exe from Microsoft Terminal
-	-- v1.24.11321.0 redistributable.
-	enable_kitty_keyboard = false,
-	allow_win32_input_mode = false,
-
-	-- === Rendering / Stability ===
-	use_resize_increments = false,
-	adjust_window_size_when_changing_font_size = false,
-
-	-- === Process Exit ===
-	exit_behavior = "Close",
-	skip_close_confirmation_for_processes_named = { "opencode" },
 
 	leader = { key = "Space", mods = "CTRL", timeout_milliseconds = 1000 },
 	keys = {
@@ -51,27 +34,7 @@ local config = {
 			mods = "LEADER",
 			action = act.ActivateTabRelative(1),
 		},
-		{
-			key = "Space",
-			mods = "LEADER",
-			action = act.ShowLauncher,
-		},
-		{
-			key = "o",
-			mods = "LEADER",
-			action = act.SpawnCommandInNewTab({
-				args = {
-					"C:/Program Files/Git/bin/bash.exe",
-					"-l", "-c",
-					"exec opencode --pure",
-				},
-			}),
-		},
 	},
 }
-
-wezterm.on("format-window-title", function(tab, pane, tabs, panes, config)
-	return "wezterm"
-end)
 
 return config

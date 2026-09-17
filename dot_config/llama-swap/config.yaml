@@ -1,0 +1,20 @@
+# llama-swap config — Dirk-Qwen3.8-9B fast lane (RX 7700 XT, Vulkan)
+# Tuned from bench sweep: Q6_K + MTP head, spec-draft-n-max 2, flash-attn on.
+models:
+  Dirk-Qwen3.8-9B-Q6_K:
+    name: Dirk Qwen3.8-9B Q6_K (Sharp low-effort template, MTP)
+    cmd: |
+      /usr/bin/llama-server
+        -m /mnt/ai/models/gguf/dirk-9b/release/Dirk-Qwen3.8-9B-Q6_K.gguf
+        -md /mnt/ai/models/gguf/dirk-9b/release/mtp-Qwen3.8-9B-Distill-head-Q8_0.gguf
+        --spec-type draft-mtp
+        --spec-draft-n-max 2
+        -fa on
+        -ngl 99
+        -c 65536
+        --parallel 1
+        --host 127.0.0.1
+        --port ${PORT}
+        --no-webui
+    aliases:
+      - Qwen3.8-9B-Q4_K_M

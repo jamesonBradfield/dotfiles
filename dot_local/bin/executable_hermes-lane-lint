@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""hermes-lane-lint - assert every Hermes profile's model is actually usable.
+
+Hermes hard-rejects a model whose context window is below 64,000 tokens, and it resolves
+the window from the model NAME (family defaults, models.dev) unless model.context_length is
+set. A llama-swap entry whose --ctx-size is smaller than what Hermes believes produces a
+context crash mid-task that no fallback can rescue (context overflow is "compress, not
+failover"). This lint makes that mismatch loud.
+
+Checks, per profile:
+  1. model id resolves to a llama-swap models: key or alias
+  2. that entry's --ctx-size >= 64000            (Hermes' hard floor)
+  3. profile model.context_length == that ctx    (no lying, no family-default guessing)
+  4. the GGUF path in the entry exists
+  5. the entry names a device explicitly (-dev)  (no accidental display-card load)
+  6. warning only: entry ctx < 98304 means the compaction floor binds early
+
+Usage: hermes-lane-lint [profile ...]      exit 0 = all good, 1 = problems found
+"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+
+import yaml
+
+HOME = os.path.expanduser("~")
+HERMES = os.path.join(HOME, ".config", "hermes")
+SWAP_CFG = os.path.join(HOME, "llama-swap", "config.yaml")
+FLOOR = 64_000
+COMFY = 98_304
+
+
+def load_swap():
+    with open(SWAP_CFG) as fh:
+        cfg = yaml.safe_load(fh) or {}
+    entries, alias_map = {}, {}
+    for name, m in (cfg.get("models") or {}).items():
+        cmd = m.get("cmd") or ""
+        if isinstance(cmd, list):
+            cmd = " ".join(cmd)
+        ctx = re.search(r"--ctx-size\s+(\d+)", cmd)
+        dev = re.search(r"-dev\s+(\S+)", cmd)
+        path = re.search(r"--model\s+(\S+)", cmd)
+        emb = "--embeddings" in cmd
+        cpu_only = re.search(r"--n-gpu-layers\s+0\b", cmd) is not None or re.search(r"-ngl\s+0\b", cmd) is not None
+        entries[name] = {
+            "ctx": int(ctx.group(1)) if ctx else None,
+            "dev": dev.group(1) if dev else None,
+            "path": path.group(1) if path else None,
+            "is_embedding": emb,
+            "cpu_only": cpu_only,
+            "aliases": list(m.get("aliases") or []),
+        }
+        for a in (m.get("aliases") or []):
+            alias_map[a] = name
+    return entries, alias_map
+
+
+def profile_files(names):
+    out = [("default", os.path.join(HERMES, "config.yaml"))]
+    pdir = os.path.join(HERMES, "profiles")
+    if os.path.isdir(pdir):
+        for p in sorted(os.listdir(pdir)):
+            if names and p not in names:
+                continue
+            f = os.path.join(pdir, p, "config.yaml")
+            if os.path.isfile(f):
+                out.append((p, f))
+    if names:
+        out = [(p, f) for p, f in out if p in names]
+    return out
+
+
+def main(argv):
+    want = [a for a in argv if not a.startswith("-")]
+    swap, alias_map = load_swap()
+    problems = 0
+    print(f"llama-swap: {SWAP_CFG}")
+    low = sorted(n for n, e in swap.items() if e["ctx"] and e["ctx"] < FLOOR and not e["is_embedding"])
+    print(f"  models below the {FLOOR:,}-token Hermes floor: {len(low)} of {len(swap)}")
+    for n in low:
+        alias = f" (aliases: {', '.join(swap[n]['aliases'])})" if swap[n]["aliases"] else ""
+        print(f"    - {n}: ctx {swap[n]['ctx']:,}{alias}")
+    print()
+    for prof, path in profile_files(want):
+        try:
+            cfg = yaml.safe_load(open(path)) or {}
+        except Exception as exc:
+            print(f"[{prof}] cannot read {path}: {exc}")
+            problems += 1
+            continue
+        model_cfg = cfg.get("model") or {}
+        model = str(model_cfg.get("default") or "")
+        declared = model_cfg.get("context_length")
+        base = str(model_cfg.get("base_url") or "")
+        print(f"[{prof}] {model or '(no model)'}  base_url={base or '-'}  declared_context_length={declared or 'UNSET'}")
+        if not model:
+            print("    FAIL no model.default")
+            problems += 1
+            continue
+        if "8080" not in base and "llama-swap" not in str(model_cfg.get("provider") or ""):
+            print("    skip (not routed at llama-swap)")
+            continue
+        entry = swap.get(model) or swap.get(alias_map.get(model, ""))
+        if not entry:
+            print(f"    FAIL '{model}' is not a model id or alias in the llama-swap config")
+            problems += 1
+            continue
+        ctx = entry["ctx"]
+        if ctx and ctx < FLOOR:
+            print(f"    FAIL entry ctx {ctx:,} < floor {FLOOR:,} -- pointing a profile here is what crashes a session")
+            problems += 1
+        if not isinstance(declared, int):
+            print(f"    FAIL model.context_length unset -- Hermes will guess from the model name "
+                  f"(likely 131,072) while the server slot is {ctx:,}")
+            problems += 1
+        elif ctx and declared != ctx:
+            print(f"    FAIL context_length {declared:,} != server --ctx-size {ctx:,}")
+            problems += 1
+        if ctx and ctx < COMFY:
+            print(f"    warn ctx {ctx:,} < {COMFY:,}: compaction trigger is capped at 85% ({int(ctx*0.85):,} tokens)")
+        if not entry["dev"] and not entry["is_embedding"] and not entry["cpu_only"]:
+            print(f"    FAIL entry has no -dev: device is whatever llama.cpp defaults to")
+            problems += 1
+        p = entry["path"]
+        if p and not os.path.exists(p):
+            print(f"    FAIL model file missing: {p}")
+            problems += 1
+        fb = cfg.get("fallback_providers") or cfg.get("fallback_model")
+        chains = []
+        if isinstance(fb, list):
+            chains = [f"{e.get('provider')}/{e.get('model')}" for e in fb if isinstance(e, dict)]
+        elif isinstance(fb, dict):
+            chains = [f"{fb.get('provider')}/{fb.get('model')}"]
+        print(f"    fallback chain: {', '.join(chains) if chains else '(none)'}")
+        aux = ((cfg.get("auxiliary") or {}).get("compression") or {})
+        print(f"    compression aux: {aux.get('provider') or 'auto'}/{aux.get('model') or 'main model'}")
+    print()
+    print("OK: every profile is internally consistent" if not problems else f"{problems} problem(s) found")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
