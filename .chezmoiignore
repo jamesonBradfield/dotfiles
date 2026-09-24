@@ -31,6 +31,16 @@
 **/.git
 **/.git/**
 
+# nvim runtime state that lives inside the config directory, not config itself:
+#   .omo    opencode continuation/research session data (140K)
+#   Python  a portable CPython distribution, pythoncore-3.14-64, 148 MB
+# Both are machine-local. An unconditional rule here means even
+# `chezmoi add --recursive ~/.config/nvim` cannot pull them into the repo.
+.config/nvim/.omo
+.config/nvim/.omo/**
+.config/nvim/Python
+.config/nvim/Python/**
+
 # Repo documents are not dotfiles — this belongs in the repo, not in $HOME.
 README.md
 
@@ -80,6 +90,10 @@ benchmarks/gitea-loc-dns-fix.sh
 # fish is the Linux login shell (Windows uses Git Bash); its whole config tree is Linux-only.
 .config/fish
 .config/fish/**
+
+# systemd user services are Linux-only
+.config/systemd
+.config/systemd/**
 {{- end }}
 
 {{- if eq .chezmoi.os "linux" }}

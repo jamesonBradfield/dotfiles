@@ -11,3 +11,14 @@ for file_name, type in vim.fs.dir(plugins_dir, { follow = true }) do
     require('custom.plugins.' .. module)
   end
 end
+
+-- One-click Sync Command for plugins and Mason tools
+vim.api.nvim_create_user_command('Sync', function()
+  print 'Syncing vim.pack plugins...'
+  vim.pack.update()
+
+  if vim.fn.exists ':MasonToolsUpdate' == 2 then
+    print 'Syncing Mason packages...'
+    vim.cmd 'MasonToolsUpdate'
+  end
+end, { desc = 'Update vim.pack plugins and Mason tools in one click' })

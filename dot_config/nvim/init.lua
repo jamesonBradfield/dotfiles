@@ -853,6 +853,10 @@ do
       --
       -- See `:help blink-cmp-config-keymap` for defining your own keymap
       preset = 'default',
+      -- VS Code style: Tab accepts the highlighted completion,
+      -- Shift-Tab selects the previous item
+      ['<Tab>'] = { 'accept', 'fallback' },
+      ['<S-Tab>'] = { 'select_prev', 'fallback' },
 
       -- For more advanced Luasnip keymaps (e.g. selecting choice nodes, expansion) see:
       --    https://github.com/L3MON4D3/LuaSnip?tab=readme-ov-file#keymaps
@@ -872,6 +876,12 @@ do
 
     sources = {
       default = { 'lsp', 'path', 'snippets' },
+      per_filetype = {
+        AvanteInput = { inherit_defaults = false, 'avante' },
+      },
+      providers = {
+        avante = { module = 'blink-cmp-avante', name = 'Avante' },
+      },
     },
 
     snippets = { preset = 'luasnip' },
