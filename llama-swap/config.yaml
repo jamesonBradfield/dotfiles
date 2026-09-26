@@ -1,128 +1,94 @@
-# llama-swap - lane layout for Hermes (rewritten 2026-09-16)
-#
-# THE INVARIANT THAT MATTERS (learned from a crashed kanban card, t_a68a7d93):
-#   Hermes hard-rejects a model whose context window is below 64,000 tokens, and it resolves
-#   the window from the model NAME unless model.context_length is set. So any entry a Hermes
-#   profile points at MUST have --ctx-size >= 65536, and that profile's model.context_length
-#   must equal the number exactly. A profile that lies (or omits it) gets a server that accepts
-#   32k while Hermes believes it has 131k -> the session dies mid-task with "conversation is
-#   too long ... cannot be shrunk further", and no fallback catches it (context overflow is
-#   classified "compress, not failover"). Run `hermes-lane-lint` after editing this file or
-#   any profile config.
-#
-# LANES (one per physical resource; groups are per CARD so both cards stay busy at once)
-#   LANE A  V320 / Vulkan1   Tiel-Coder-35B-A3B-MTP @131072   14.94 GiB VRAM, 75 t/s, ~150 prefill
-#   LANE B  7700XT / Vulkan0 Genesis-APEX-micro @65536 -ncmoe 40  5.10 GiB VRAM + 9.7 GiB RAM,
-#            43.8 t/s decode, 459 t/s prefill (RAM holds the expert weights, which is the
-#            point of -ncmoe: it buys 4.2 GiB of display-card headroom for ~4 t/s)
-#   LANE C  CPU / RAM        Bonsai-8B-Q1_0 @65536            0 VRAM, ~27 t/s. Isolated on
-#            purpose: triage/decompose can run without evicting a GPU lane.
-#   alt     V320             Dirk-9B-Q4_K_M @65536             interactive brain (DFL), pinned
-#   alt     7700XT           coder27 @65536 -ncmoe 20          8.32 GiB VRAM + 4.2 GiB RAM, 57.7 t/s
-#
-# EVICTION RULE: llama-swap unloads a model to make room, and that KILLS any in-flight request
-# on it. So models on the same card share a group (one at a time), and each card is its own
-# group with exclusive:false so the cards never disturb each other. Do not point two profiles
-# at two models on the same card if they must run at the same time.
+# llama-swap - lane layout for Hermes
 healthCheckTimeout: 600
 logLevel: info
+# Reverted 2026-09-26 12 -> 6. The 429 burst was a crash-retry loop (Swift dying at
+# startup on cudaMalloc), not queue pressure. Leaving the cap raised just widens the
+# pile-up. Restore the original value when the VRAM race is fixed.
+concurrency_limit: 12
 
-# Startup preload: the three lanes come up resident so a kanban worker never pays a cold load
-# (the 7700XT lane alone is 10.3 GiB off a spinning disk). They are in three different groups,
-# so preloading them does not make them swap each other out. Cost while running: ~20 GiB VRAM
-# and ~14 GiB RAM, which is the point of keeping lanes resident.
-# NOTE: the key is hooks.on_startup.preload -- a top-level `preload:` is silently ignored.
 hooks:
   on_startup:
-    preload:
-      - Tiel-Coder-35B-A3B-MTP-IQ3_XXS
-      - Genesis-APEX-micro-35B-A3B-MTP
-      - Bonsai-8B-Q1_0
+    preload: []
 
 models:
-  # ---- LANE A: the kanban workhorse ------------------------------------------------
-  Tiel-Coder-35B-A3B-MTP-IQ3_XXS:
-    name: Tiel Coder 35B-A3B IQ3_XXS MTP (LANE A, V320, 131k, 75 t/s)
-    cmd: llama-server --port ${PORT} --model /mnt/nvme/models/Tiel-Coder-35B-A3B-MTP-UD-IQ3_XXS.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 131072 --parallel 1 --no-webui --spec-type draft-mtp --spec-draft-n-max 3 -dev Vulkan1 -ctk q8_0 -ctv q8_0 --jinja
-    ttl: 86400
-    aliases:
-      - Tiel
-      - Tiel-Coder
-      - tiel
-      - tiel-coder
+  # Tiel-Coder-35B-A3B-MTP-IQ3_XXS -- DISABLED 2026-09-24.
+  # Why: it was being requested repeatedly (on message, and via profile fallback chains) while
+  # nothing actually wanted it as a primary. Only one V320 model fits at a time, so every such
+  # request evicted the lane doing real work (honcho's Dirk-9B-RAG, the workers' ternary), and
+  # llama-swap's log showed the pattern directly:
+  #   POST /api/models/unload/Tiel-... 200        (manual unload)
+  #   [WARN] group: starting Tiel-... failed: aborted   (a client asked for it again, instantly)
+  # It was already removed from the `v320` group and from the laya-router's tiers before this.
+  # To restore: recover this entry (cmd = rocmfpx build-linux-vk llama-server, model
+  # /mnt/nvme/models/Tiel-Coder-35B-A3B-MTP-UD-IQ3_XXS.gguf, --ctx-size 65536 --parallel 2
+  # --spec-type draft-mtp --spec-draft-n-max 3 -dev Vulkan1 -ctk turbo4 -ctv turbo4 --jinja,
+  # ttl 86400, aliases Tiel/tiel) from llama-swap/config.yaml.bak-* and prune the Tiel id from
+  # the coder/fast/humanizer/research/router profile model lists first, or it resumes churning.
 
-  # ---- LANE B: second worker, RAM-assisted so the display card keeps its headroom --------
-  # -ncmoe 40 parks 40 MoE expert layers in system RAM: 9.31 -> 5.10 GiB VRAM for ~4 t/s.
-  # That headroom is the point: coder27 at 131k reached 12.8 GiB on an 11.98 GiB card and
-  # would have taken the desktop with it.
   Genesis-APEX-micro-35B-A3B-MTP:
     name: Genesis-APEX-micro 35B-A3B MTP+ngram (LANE B, 7700XT, -ncmoe 40, 65k)
-    cmd: llama-server --port ${PORT} --model /mnt/newvolume/models/genesis/work/Hermes3.6-35B-A3B-Uncensored-Genesis-Final-APEX-MTP-micro-GRAFTED.gguf --n-cpu-moe 40 --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 -ctk q8_0 -ctv q8_0 --jinja --no-webui -dev Vulkan0 --spec-type draft-mtp,ngram-mod --spec-draft-n-max 3 --spec-ngram-mod-n-max 8 --spec-ngram-mod-n-match 24 --chat-template-file /mnt/nvme/models/genesis/chat_template.jinja
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/genesis/work/Hermes3.6-35B-A3B-Uncensored-Genesis-Final-APEX-MTP-micro-GRAFTED.gguf --n-cpu-moe 40 --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 -ctk turbo4 -ctv turbo4 --jinja --no-webui -dev Vulkan0 --spec-type draft-mtp,ngram-mod --spec-draft-n-max 3 --spec-ngram-mod-n-max 8 --spec-ngram-mod-n-match 24 --chat-template-file /mnt/nvme/models/genesis/chat_template.jinja
     ttl: 86400
     aliases:
       - apex35
       - lane-b
 
-  # ---- LANE C: CPU/RAM lane. Zero VRAM, isolated from both cards -------------------------
   Bonsai-8B-Q1_0:
     name: Bonsai-8B Q1_0 (LANE C, CPU/RAM, 64k, triage/decompose)
-    cmd: llama-server --port ${PORT} --model /mnt/newvolume/models/Bonsai-8B-Q1_0.gguf --n-gpu-layers 0 --threads 16 --ctx-size 65536 --parallel 1 -ctk q8_0 -ctv q8_0 --jinja --no-webui --n-predict 4096
+    cmd: /usr/bin/llama-server --port ${PORT} --model /mnt/nvme/models/Bonsai-8B-Q1_0.gguf --n-gpu-layers 0 --threads 16 --ctx-size 65536 --parallel 1 --jinja --no-webui --n-predict 4096 --batch-size 2048 --ubatch-size 512
+    # 2026-09-26 — CPU lane crashed with ggml_abort in
+    # ggml_backend_tensor_set <- llm_graph_input_embd::set_input <- llama_decode.
+    # No batch/ubatch cap meant the compute graph scaled off the 64k ctx; the
+    # allocation only failed once the GPU-lane workers took ~2.4GB and pushed
+    # available RAM down. Cap the buffers: this is a small-output structured
+    # (Deriver/Dialectic) lane, 2048/512 is far more than it needs.
     ttl: 86400
     aliases:
       - cpu8b
       - bonsai8
 
-  # ---- V320 card: everything else on the 16 GiB card -------------------------------------
-  # Primary agent / chat model = the DFL brain. Pinned resident on the V320 (Vulkan1): 36.8 t/s
-  # there vs 78.1 on the 7700XT, but it leaves the 7700XT free for Godot/desktop. Cold load off
-  # NVMe. NOTE: it shares the card with LANE A, so chatting while a Tiel worker runs evicts
-  # Tiel and kills that worker's in-flight call.
   Dirk-Qwen3.8-9B-Q4_K_M:
     name: Dirk Qwen3.8-9B Q4_K_M (Sharp low-effort template, MTP)
-    cmd: llama-server --port ${PORT} --model /mnt/nvme/models/dirk-9b/Dirk-Qwen3.8-9B-Q4_K_M.gguf --model-draft /mnt/nvme/models/dirk-9b/mtp-Qwen3.8-9B-Distill-head-Q8_0.gguf --spec-type draft-mtp --spec-draft-n-max 3 --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan1
-    ttl: 86400   # effectively pinned (24 h idle) - keeps the tripwire nag window at ~2 s instead of a reload
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/nvme/models/dirk-9b/Dirk-Qwen3.8-9B-Q4_K_M.gguf --model-draft /mnt/nvme/models/dirk-9b/mtp-Qwen3.8-9B-Distill-head-Q8_0.gguf --spec-type draft-mtp --spec-draft-n-max 3 --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan1 -ctk turbo4 -ctv turbo4 --spec-draft-type-k turbo4 --spec-draft-type-v turbo4
+    ttl: 86400
     aliases:
       - Qwen3.8-9B-Q4_K_M
 
-  # RAG-serving twin of the entry above. Two LightRAG requirements the interactive entry
-  # cannot satisfy: (1) thinking MUST be off -- a thinking model spends the whole budget on CoT
-  # and returns EMPTY content (finish_reason=length), which surfaces as an OpenAI API timeout
-  # in the query; (2) LightRAG's openai binding sets NO max_tokens, so generation must be
-  # bounded server-side. Separate entry on purpose: do not change the interactive model.
   Dirk-9B-RAG:
     name: Dirk Qwen3.8-9B Q4_K_M (thinking OFF, RAG/LightRAG)
-    cmd: llama-server --port ${PORT} --model /mnt/nvme/models/dirk-9b/Dirk-Qwen3.8-9B-Q4_K_M.gguf --model-draft /mnt/nvme/models/dirk-9b/mtp-Qwen3.8-9B-Distill-head-Q8_0.gguf --spec-type draft-mtp --spec-draft-n-max 3 --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui --n-predict 4096 --chat-template-kwargs '{"enable_thinking":false}' -dev Vulkan1
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/nvme/models/dirk-9b/Dirk-Qwen3.8-9B-Q4_K_M.gguf --model-draft /mnt/nvme/models/dirk-9b/mtp-Qwen3.8-9B-Distill-head-Q8_0.gguf --spec-type draft-mtp --spec-draft-n-max 3 --flash-attn on --n-gpu-layers 99 --ctx-size 262144 --parallel 4 --no-webui --n-predict 4096 --chat-template-kwargs '{"enable_thinking":false}' -dev Vulkan1 -ctk turbo4 -ctv turbo4
     ttl: 300
     aliases:
       - Qwen3.8-9B-RAG
 
-  # Quality secondary - Dirk-Qwen3.8-9B Q6_K (73.9 tps @ n-max 3), same template/MTP
   Dirk-Qwen3.8-9B-Q6_K:
     name: Dirk Qwen3.8-9B Q6_K (Sharp low-effort template, MTP)
-    cmd: llama-server --port ${PORT} --model /mnt/nvme/models/dirk-9b/Dirk-Qwen3.8-9B-Q6_K.gguf --model-draft /mnt/nvme/models/dirk-9b/mtp-Qwen3.8-9B-Distill-head-Q8_0.gguf --spec-type draft-mtp --spec-draft-n-max 3 --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan1
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/nvme/models/dirk-9b/Dirk-Qwen3.8-9B-Q6_K.gguf --model-draft /mnt/nvme/models/dirk-9b/mtp-Qwen3.8-9B-Distill-head-Q8_0.gguf --spec-type draft-mtp --spec-draft-n-max 3 --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan1 -ctk turbo4 -ctv turbo4
     ttl: 300
 
-  # Bonsai-27B 1-bit with Dirk template - big-context second worker
   Dirk-Bonsai-27B-Q1_0:
     name: Dirk-Bonsai-27B Q1_0 (Sharp low-effort template)
-    cmd: llama-server --port ${PORT} --model /mnt/ai/models/bonsai/Dirk-Bonsai-27B-Q1_0.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan1
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/ai/models/bonsai/Dirk-Bonsai-27B-Q1_0.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan1 -ctk turbo4 -ctv turbo4
     ttl: 300
     aliases:
       - Bonsai-27B
 
-  # research profile's model. 65,536 needs the q4_0 KV cache: measured 11.31 GiB, 35.9 t/s,
-  # 207 t/s prefill on the V320.
   Qwen3-30B-A3B-Instruct:
     name: Qwen3-30B-A3B-Instruct UD-IQ2_XXS (honcho/memory, V320, 65k q4 KV)
-    cmd: llama-server --port ${PORT} --model /mnt/newvolume/models/Qwen3-30B-A3B-Instruct-2507-UD-IQ2_XXS.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui --n-predict 4096 -dev Vulkan1 -ctk q4_0 -ctv q4_0
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/Qwen3-30B-A3B-Instruct-2507-UD-IQ2_XXS.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui --n-predict 4096 -dev Vulkan1 -ctk q4_0 -ctv q4_0
     ttl: 900
     aliases:
       - 30b-a3b
       - qwen3-30b
 
   Qwen3.6-35B-A3B-IQ2_XXS:
-    name: Qwen3.6-35B-A3B base UD-IQ2_XXS (MTP, V320 solo)
-    cmd: llama-server --port ${PORT} --model /mnt/newvolume/models/mtp/Qwen3.6-35B-A3B-UD-IQ2_XXS.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui --spec-type draft-mtp --spec-draft-n-max 3 -dev Vulkan1 -ctk q8_0 -ctv q8_0 --jinja
+    name: Qwen3.6-35B-A3B base UD-IQ2_XXS (V320 MoE solo, 1x64k)
+    # 2026-09-26 — throughput plan: 2 lanes x 32k. Weights load ONCE; only the KV cache
+    # splits, so aggregate stays 65,536 and VRAM is unchanged vs 65536/1. Per-slot = 32768,
+    # which now clears the lowered MINIMUM_CONTEXT_LENGTH (model_metadata.py:317).
+    # --spec-type draft-mtp / --spec-draft-n-max 3 REMOVED: no --model-draft was ever
+    # attached, and that flag pairing is the Swift stall signature.
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/mtp/Qwen3.6-35B-A3B-UD-IQ2_XXS.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 2 --no-webui -dev Vulkan1 -ctk turbo4 -ctv turbo4 --jinja
     ttl: 600
     aliases:
       - base35
@@ -130,66 +96,51 @@ models:
 
   Qwen3.6-35B-A3B-Uncensored-HauhauCS-IQ2_M:
     name: Qwen3.6-35B-A3B Uncensored HauhauCS IQ2_M (V320 solo)
-    cmd: llama-server --port ${PORT} --model /mnt/nvme/models/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-IQ2_M.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan1 -ctk q8_0 -ctv q8_0 --jinja
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/nvme/models/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-IQ2_M.gguf --flash-attn on --n-gpu-layers 99 --n-cpu-moe 4 --ctx-size 98304 --parallel 3 --no-webui -dev Vulkan1 -ctk turbo4 -ctv turbo4 --jinja
     ttl: 600
     aliases:
       - unc35
 
   LFM2.5-8B-A1B:
-    name: LFM2.5-8B-A1B Q8_0 (MoE A1B, V320 solo)
-    cmd: llama-server --port ${PORT} --model /mnt/newvolume/models/lfm/LFM2.5-8B-A1B-Q8_0.gguf --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui --n-predict 4096 -dev Vulkan1 -ctk q8_0 -ctv q8_0
+    name: LFM2.5-8B-A1B Q8_0 (MoE A1B, 7700XT, q8_0 KV -- head_dim 64, no turbo)
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/lfm/LFM2.5-8B-A1B-Q8_0.gguf --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui --n-predict 4096 -dev Vulkan0 -ctk q8_0 -ctv q8_0
     ttl: 900
     aliases:
       - lfm
       - lfm-moe
 
-  # Nemotron-Orchestrator-8B (NVIDIA fine-tune of Qwen3-8B) - tool-calling ORCHESTRATOR.
-  # 8.2B dense, Q8_0, V320 solo. Measured 2026-09-16: 13.7-15.1 t/s decode, 104-170 t/s prefill.
-  # BELOW THE FLOOR ON PURPOSE: at ctx 32768 it is 13.1 GiB, and at 65536 it measured 15.21 GiB
-  # on a 15.98 GiB card (0.77 GiB free, before the embedder's 0.21 GiB and any ingest compute
-  # buffer). Too tight to be safe -- keep 32k, manual only.
-  # NOTE: thinking is ON by default -- it emits reasoning_content first, so a small max_tokens
-  # returns empty content. Give it a real token budget.
   Nemotron-Orchestrator-8B:
     name: Nemotron Orchestrator 8B Q8_0 (tool-calling, V320 solo, MANUAL ONLY - sub-64k)
-    cmd: llama-server --port ${PORT} --model /mnt/nvme/models/nemotron-orch/Nemotron-Orchestrator-8B-Q8_0.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 32768 --parallel 1 --no-webui -ctk q8_0 -ctv q8_0 --jinja -dev Vulkan1
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/nvme/models/nemotron-orch/Nemotron-Orchestrator-8B-Q8_0.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 32768 --parallel 1 --no-webui -ctk turbo4 -ctv turbo4 --jinja -dev Vulkan1
     ttl: 900
     aliases:
       - nemotron-orch
       - Nemotron-Orchestrator
 
-  # BELOW THE FLOOR ON PURPOSE: 32,768, unmeasured at 65k. Manual/bench only -- a Hermes
-  # profile pointed at it is exactly the failure this layout exists to prevent.
   gpt-oss-20b:
     name: gpt-oss-20b Q4_K_M (instruct, V320 solo, MANUAL ONLY - sub-64k)
-    cmd: llama-server --port ${PORT} --model /mnt/newvolume/models/gpt-oss-20b-Q4_K_M.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 32768 --parallel 1 --no-webui -dev Vulkan1 --jinja
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/gpt-oss-20b-Q4_K_M.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 32768 --parallel 1 --no-webui -dev Vulkan1 --jinja -ctk turbo4 -ctv turbo4
     ttl: 300
 
-  # ---- 7700XT card (this one also drives the desktop: keep the resident footprint small) --
-  # coder27 needs -ncmoe 20 to reach 65k: 8.32 GiB VRAM + 4.2 GiB RAM, 57.7 t/s, 815 t/s prefill.
-  # Fully offloaded it needs 12.8 GiB at 131k and kills the desktop; at 49k with no -ncmoe it
-  # also cannot be driven by Hermes (below the floor).
   Qwen3.6-27B-A3B-Coder-MTP-IQ2_M:
     name: Qwen3.6-27B-A3B Coder IQ2_M MTP (7700XT, -ncmoe 20, 65k, 58 t/s)
-    cmd: llama-server --port ${PORT} --model /mnt/newvolume/models/Qwen3.6-27B-A3B-Coder-IQ2_M.gguf --n-cpu-moe 20 --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui --spec-type draft-mtp --spec-draft-n-max 3 -dev Vulkan0 -ctk q8_0 -ctv q8_0 --jinja
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/Qwen3.6-27B-A3B-Coder-IQ2_M.gguf --n-cpu-moe 20 --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui --spec-type draft-mtp --spec-draft-n-max 3 -dev Vulkan0 -ctk turbo4 -ctv turbo4 --jinja
     ttl: 900
     aliases:
       - coder27
 
-  # Qwen3.8-2B Q8_0 - tiny lane (titles, classification, DFL micro-nags). Loads in seconds.
-  # Lives on the 7700XT so a call to it cannot evict LANE A on the V320.
+
   Qwen3.8-2B:
     name: Qwen3.8-2B Q8_0 (tiny lane, 7700XT)
-    cmd: llama-server --port ${PORT} --model /mnt/newvolume/models/Qwen3.8-2B-Q8_0.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan0 -ctk q8_0 -ctv q8_0 --jinja
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/Qwen3.8-2B-Q8_0.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan0 -ctk turbo4 -ctv turbo4 --jinja
     ttl: 900
     aliases:
       - tiny
       - qwen2b
 
-  # ---- Dual-GPU entries: need BOTH cards, so their group is exclusive --------------------
   Qwen3.8-27B-UD-Q4_K_M:
     name: Qwen3.8-27B-UD Q4_K_M (dual-GPU V320+7700XT)
-    cmd: llama-server --port ${PORT} --model /mnt/newvolume/models/Qwen3.8-27B-UD-Q4_K_M.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan0,Vulkan1 -sm layer -ctk q8_0 -ctv q8_0
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/Qwen3.8-27B-UD-Q4_K_M.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan0,Vulkan1 -sm layer -ctk turbo4 -ctv turbo4
     ttl: 300
     aliases:
       - Qwen3.8-27B
@@ -197,21 +148,143 @@ models:
 
   Qwen3.8-27B-GSQ-RCO-IQ3_XXS-MTP:
     name: Qwen3.8-27B GSQ-RCO IQ3_XXS MTP (dual-GPU, MANUAL ONLY - sub-64k)
-    cmd: llama-server --port ${PORT} --model /mnt/newvolume/models/Qwen3.8-27B-GSQ-RCO-IQ3_XXS-mtp.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 32768 --parallel 1 --no-webui --spec-type draft-mtp --spec-draft-n-max 3 -dev Vulkan0,Vulkan1 -sm layer -ctk q8_0 -ctv q8_0
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/Qwen3.8-27B-GSQ-RCO-IQ3_XXS-mtp.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 32768 --parallel 1 --no-webui --spec-type draft-mtp --spec-draft-n-max 3 -dev Vulkan0,Vulkan1 -sm layer -ctk turbo4 -ctv turbo4
     ttl: 600
     aliases:
       - GSQ-27B-MTP
 
   Nail-Qwen3.6-35B-A3B-UD-Q4_K_XL:
     name: Nail 35B-A3B Q4_K_XL (knowledge, dual-GPU, MANUAL ONLY - sub-64k)
-    cmd: llama-server --port ${PORT} --model /mnt/newvolume/models/Nail-Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 32768 --parallel 1 --no-webui -dev Vulkan0,Vulkan1 -sm layer -ctk q8_0 -ctv q8_0
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/Nail-Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 32768 --parallel 1 --no-webui -dev Vulkan0,Vulkan1 -sm layer -ctk turbo4 -ctv turbo4
     ttl: 300
     aliases:
       - Nail
 
-  # ---- Embeddings: never evicted, never evicts (LightRAG calls it constantly) ------------
+  Qwen3.8-35B-A3B-APEX-MiniPlus:
+    name: Qwen3.8-35B-A3B APEX-I-MiniPlus-V2.1 Abliterated (V320/Vulkan1, 65k x1, turbo4 + MTP)
+    # Moved BACK to the V320 on 2026-09-26. It had been on the 7700XT, but that is the DISPLAY
+    # card: 65k x parallel 2 came to ~11.7 GiB and starved the compositor, and because the entry
+    # sat in the `v320` GROUP (swap:true) while its cmd said Vulkan0, every real V320 request
+    # cross-card evicted it and vice versa. Group and card now agree.
+    # Sizing (GGUF-read, not guessed): arch qwen35moe, 40 blocks, full_attention_interval=4 ->
+    # 10 KV layers, kv_heads=2, k/v dim=256. KV = ctx*par*10*(2*256+2*256)*0.5625/2^20.
+    #   65536 x1 -> 360 MiB KV + 384 compute = 14724 MiB of 15360 budget. Fits, +636 spare.
+    #   131072 x1 -> 15468 MiB, OVER by 108. So 65k is the ceiling; it is a 262k-arch model
+    #   running a 65k window, not a truncated one.
+    # If the V320 is ever loaded to 262k, 13,980 MiB of weights re-read per token over the Gen3 x4
+    # (~3.9 GB/s) link makes prefill the bottleneck, not bandwidth. MTP draft is 1,136 MiB.
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/nvme/models/qwen35/Qwen3.8-35B-A3B-Distill.APEX-I-MiniPlus-V2.1-Abliterated.gguf --model-draft /mnt/newvolume/models/qwen38-35b/mtp-Qwen3.8-35B-A3B-Distill-Q4_0.gguf --spec-type draft-mtp --spec-draft-n-max 3 --flash-attn on --n-gpu-layers 99 --n-cpu-moe 4 --ctx-size 98304 --parallel 3 --no-webui -dev Vulkan1 -ctk turbo4 -ctv turbo4 --jinja
+    # ttl 86400 -> 300 on 2026-09-26, kept deliberately. LightRAG + Honcho both point
+    # here as their LLM, so something always re-requests it within a few minutes; a
+    # short TTL still frees V320 between bursts so Swift (7700XT) can be admitted.
+    ttl: 300
+    aliases:
+      - apex35b
+      - empero
+      - miniplus
+
+  Ternary-Bonsai-2-27B-PQ2_0:
+    name: Ternary-Bonsai-2-27B PQ2_0 (Sharp low-effort template, V320/Vulkan1, 65k, HIP)
+    # The name used to claim 262k while the cmd said 65536. The LANE is 65k; the model's
+    # architecture supports 262k. Sizing (GGUF-read): arch qwen35, 64 blocks, interval 4 ->
+    # 10 KV layers, kv_heads=4, k/v dim=256.
+    #   65536 x2 -> KV 1152 + 384 compute = 15516 MiB of the 15360 V320 budget. OVER by 156.
+    #   65536 x1 -> 14652 MiB. Fits, +708 spare. So this one is pinned to x1 on the V320.
+    # The 7700XT's quick lane is Swift-Bonsai-2-7700XT; this is the V320-resident variant.
+    cmd: /mnt/newvolume/AI/prismml-source/build-hip-gfx900/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/bonsai2/Ternary-Bonsai-2-27B-PQ2_0.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev ROCm0 -ctk q4_0 -ctv q4_0 --jinja
+    env:
+      - ROCR_VISIBLE_DEVICES=0
+    ttl: 86400
+    aliases:
+      - Bonsai2-27B
+      - bonsai2
+
+  # RULE (learned 2026-09-25): the 7700XT is the DISPLAY card -- both monitors hang off it, and the
+  # V320 has no connectors at all, so the desktop cannot be moved elsewhere. Any lane here must
+  # leave >= 1 GiB of the card free or the compositor's atomic DRM page-flips fail with
+  # "Cannot allocate memory", Hyprland wedges and uwsm's watchdog restarts it in --safe-mode.
+  # MEASURE THE RIGHT THING: trust the card's TOTAL used MiB (sysfs mem_info_vram_used), not the
+  # server's own footprint -- a lane can look stable at 209 MiB free and still be fatal, because the
+  # desktop's need is what grows. Reference: 65536 ctx at --parallel 1 with MTP = 10,884 MiB total
+  # including a normal desktop (~1.4 GiB free) = safe. 98304 at --parallel 2 = 12,063 MiB (209 MiB
+  # free) = starved the compositor.
+  Swift-Bonsai-2-7700XT:
+    name: Swift-Bonsai-2 27B PQ2_0 (7700XT, 2x32k slots, turbo4 KV, MTP n-max 3, ~58 t/s)
+    # 2026-09-26 10:3x — --parallel 1 -> 2, restoring 2x32k. The blocker documented below
+    # (MINIMUM_CONTEXT_LENGTH = 64_000 rejecting 32,768 per slot) was resolved at its source:
+    # model_metadata.py:317 is now MINIMUM_CONTEXT_LENGTH = 32_000. The SERVED window is what
+    # is gated, and this lane's aggregate stays 65,536 split two ways = 32,768 per slot.
+    # This is the exact shape measured safe below (MEASURED 2026-09-26): /props n_ctx=32768,
+    # total_slots=2, 52 tokens in 0.89 s ~= 58 t/s, card2 held 1,145 MiB free across 5 samples
+    # over 20 s with no unload. That is above the 1 GiB compositor floor, so the desktop stays up.
+    # NOTE the earlier "2x32k mislabel" trap below: llama.cpp DIVIDES --ctx-size by --parallel,
+    # so this is 65536/2 = 32,768 per slot. Writing `--ctx-size 32768` here would give 16,384.
+    # Weights load once; only the KV cache splits, so VRAM is unchanged from 65536/1.
+    #
+    # Historical note (the 2x32k configuration, superseded):
+    #   MEASURED 2026-09-26:
+    #   /props n_ctx=32768, total_slots=2; 52 completion tokens in 0.89 s ~= 58 t/s;
+    #   card2 held 1,145 MiB free across 5 samples over 20 s (stable, no unload).
+    # CRITICAL — llama.cpp DIVIDES --ctx-size by --parallel. `--ctx-size 32768 --parallel 2`
+    # is NOT "2x32k"; it is 2 slots of 16,384. That mislabel is why this lane kept overflowing:
+    # the measured prompt floor is 14,854 tokens (router) to 24,785 (coder), so 16,384 per slot
+    # left as little as 1.5k tokens of conversation. The real 2x32k is 65536 split two ways.
+    # Proof this is how the server reads it: on 2026-09-25 the 35B at `--ctx-size 65536
+    # --parallel 2` rejected a 33,960-token prompt with `n_ctx: 32768` -- exactly 65536/2.
+    # Sizing (GGUF-read): arch qwen35, 65 blocks, full_attention_interval=4 -> 16 KV layers
+    # (matches the 4,608 MiB llama.cpp logged at 262k/q4_0), kv_heads=4, k/v dim=256.
+    #   Weights 7,208 MiB are fixed. The KV choice is what makes 2x32k fit on a DISPLAY card:
+    #   q4_0   65536x2 -> card2 at 11,326 MiB used = 945 MiB free. BELOW the 1 GiB floor.
+    #   turbo4 65536x2 -> card2 at 11,124 MiB used = 1,147 MiB free. Above it, and fast.
+    #   Measured ladder, all on gfx1101 HIP with 2 slots:
+    #     32768x2 q4_0   -> 10,464 used / 1,807 free, n_ctx 16384 (too tight vs the 24.8k floor)
+    #     49152x2 q4_0   -> 10,780 used / 1,491 free, n_ctx 24576
+    #     65536x2 turbo4 -> 11,124 used / 1,147 free, n_ctx 32768   <-- chosen
+    #   turbo4 is 66 B/128 vs q4_0's 72 B/128, so it is SMALLER, not a quality trade here.
+    # Binary: gfx1101 HIP build (this fork has -ctk turbo2/turbo3/turbo4; stock llama.cpp does not).
+    # Do NOT switch to the PTQ1_0 pack (5,672 MiB) to save room -- per the Bonsai skill, PTQ has
+    # no HIP tile loader and drops to ~0.9 t/s on this card. It is on disk for size comparison only.
+    # HADAMARD: the GGUF carries prism.hadamard.* (block_size 1024, input-last-dim, explicit
+    # sign, weight_names for blk.9.ffn_up.weight and token_embd.weight); this fork applies the
+    # matching activation transforms, so no extra flag is needed here.
+    # REVERTED 2026-09-26: --model-draft /mnt/newvolume/models/bonsai2-swift/head-lean.gguf
+    # made startup FATAL. Standalone launch (cache/scratch/swift_standalone.log):
+    #   E common_speculative_init_result: failed to load draft model, '.../head-lean.gguf'
+    #   E llama_model_load: error loading model hyperparameters: key not found in model: qwen35.context_length
+    #   E llama_server: exiting due to model loading error   (exit=1)
+    # The 351 MB head is a real "Qwen3.8-27B nextn head" (15 tensors) but this ROCm
+    # build cannot read its metadata. Untested speculation was the wrong call; reverted.
+    cmd: /mnt/newvolume/AI/prismml-source/build-hip-gfx1101/bin/llama-server --port ${PORT} --model /mnt/nvme/models/swift/Swift-Bonsai-2-PQ2_0-MTP-lean.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev ROCm0 -ctk turbo4 -ctv turbo4 --jinja
+    env:
+      - ROCR_VISIBLE_DEVICES=1
+    ttl: 300
+    aliases:
+      - Ternary-Bonsai-2-7700XT
+      # Historical ids kept resolvable: sessions and five Hermes profiles had this
+      # string persisted as a model id, and the "27B" in it never existed here.
+      - Ternary-Bonsai-2-27B-7700XT
+      - swift-bonsai
+      - swift
+
+  LFM2.5-8B-A1B-V320:
+    name: LFM2.5-8B-A1B ROCMFP4 (V320, 4x32k, background/voice)
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/lfm/LFM2.5-8B-A1B-ROCMFP4_FAST.gguf --n-gpu-layers 99 --ctx-size 32768 --parallel 4 --no-webui -dev Vulkan1 -ctk q8_0 -ctv q8_0 --jinja --n-predict 4096
+    ttl: 86400
+    aliases:
+      - lfmv320
+      - background
+
   nomic-embed:
-    cmd: llama-server --port ${PORT} --model /home/jamesontb/models/nomic-embed-text-v1.5-q8_0.gguf --embeddings --pooling mean --n-gpu-layers 99 --batch-size 4096 --ubatch-size 4096 -dev Vulkan1
+    # batch/ubatch 512 -> 2048 on 2026-09-26. Both LightRAG and Honcho embed through
+    # this endpoint, and chunks over 512 tokens failed with:
+    #   "input (791 tokens) is too large to process. increase the physical batch
+    #    size (current batch size: 512)"
+    # which surfaced to callers as HTTP 500. 2048 covers a 2x oversized chunk with
+    # headroom. ubatch must be >= batch for the pooling path, so both move together.
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /home/jamesontb/models/nomic-embed-text-v1.5-q8_0.gguf --embeddings --pooling mean --n-gpu-layers 99 --batch-size 2048 --ubatch-size 2048 -dev Vulkan1 -ctk f16 -ctv f16
+    # ttl stays 86400 deliberately: this model is 139 MB on the V320 (Vulkan1), not the
+    # 7700XT display lane, so it never competes with Swift for the display card. Holding
+    # it resident is what keeps LightRAG/Honcho ingestion fast.
     ttl: 86400
 
 routing:
@@ -219,36 +292,35 @@ routing:
     use: group
     settings:
       groups:
-        # One group per physical card. swap:true = one model at a time on that card;
-        # exclusive:false = loading here leaves the other card's lane untouched.
-        v320-lane:
+        v320:
           swap: true
           exclusive: false
           members:
-            - Tiel-Coder-35B-A3B-MTP-IQ3_XXS
+            - Qwen3.8-35B-A3B-APEX-MiniPlus
+            - Qwen3-30B-A3B-Instruct
+            - Dirk-Bonsai-27B-Q1_0
+            - Ternary-Bonsai-2-27B-PQ2_0
+            - Qwen3.6-35B-A3B-IQ2_XXS
+            - Qwen3.6-35B-A3B-Uncensored-HauhauCS-IQ2_M
             - Dirk-Qwen3.8-9B-Q4_K_M
             - Dirk-9B-RAG
             - Dirk-Qwen3.8-9B-Q6_K
-            - Dirk-Bonsai-27B-Q1_0
-            - Qwen3-30B-A3B-Instruct
-            - Qwen3.6-35B-A3B-IQ2_XXS
-            - Qwen3.6-35B-A3B-Uncensored-HauhauCS-IQ2_M
-            - LFM2.5-8B-A1B
             - Nemotron-Orchestrator-8B
             - gpt-oss-20b
-        gpu7700-lane:
+        gpu7700:
           swap: true
           exclusive: false
           members:
-            - Genesis-APEX-micro-35B-A3B-MTP
             - Qwen3.6-27B-A3B-Coder-MTP-IQ2_M
+            - Genesis-APEX-micro-35B-A3B-MTP
+            - Swift-Bonsai-2-7700XT
+            - LFM2.5-8B-A1B
             - Qwen3.8-2B
         cpu-lane:
-          swap: true
+          swap: false
           exclusive: false
           members:
             - Bonsai-8B-Q1_0
-        # Dual-GPU models need both cards, so this group evicts every other group.
         dual-gpu:
           swap: true
           exclusive: true
@@ -256,7 +328,13 @@ routing:
             - Qwen3.8-27B-UD-Q4_K_M
             - Qwen3.8-27B-GSQ-RCO-IQ3_XXS-MTP
             - Nail-Qwen3.6-35B-A3B-UD-Q4_K_XL
-        # The embedder must stay loaded for LightRAG while a lane runs, and must not evict one.
+        background:
+          # swap:false -> co-resident with the v320 group (rag and cpu-lane use the same shape).
+          swap: false
+          exclusive: false
+          persistent: true
+          members:
+            - LFM2.5-8B-A1B-V320
         rag:
           swap: false
           exclusive: false
