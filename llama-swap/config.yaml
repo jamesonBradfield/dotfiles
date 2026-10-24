@@ -297,9 +297,9 @@ models:
       out: [text]
   Mellum-2.1-12B-7700XT:
     name: '[7700XT] Mellum2.1-12B-A2.5B Thinking Q4_K_M (agent lane)'
-    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/rocmfp4/Mellum2.1-12B-A2.5B-Thinking-ROCMFP4_COHERENT.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 65536 --parallel 1 --no-webui -dev Vulkan0 -ctk turbo4 -ctv turbo4 --jinja --reasoning off --temp 0.2 --top-p 0.95 --no-context-shift
+    cmd: /mnt/newvolume/AI/llama-rocmfpx/build-linux-vk/bin/llama-server --port ${PORT} --model /mnt/newvolume/models/rocmfp4/Mellum2.1-12B-A2.5B-Thinking-ROCMFP4_COHERENT.gguf --flash-attn on --n-gpu-layers 99 --ctx-size 131072 --parallel 2 --no-webui -dev Vulkan0 -ctk turbo4 -ctv turbo4 --jinja --reasoning off --temp 0.2 --top-p 0.95 --no-context-shift
     ttl: 3600
-    concurrencyLimit: 1
+    concurrencyLimit: 2
     aliases:
       - mellum-7700xt
       - mellum2.1-7700xt
