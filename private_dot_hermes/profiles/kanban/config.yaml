@@ -1,0 +1,20 @@
+plugins:
+  enabled: []
+known_plugin_toolsets:
+  cli:
+    - homeassistant
+  acp:
+    - homeassistant
+  webhook:
+    - homeassistant
+_left_core_scoped:
+  - homeassistant
+_left_core_installed:
+  - homeassistant
+custom_providers:
+  llama-swap:
+    base_url: http://localhost:8080
+    discover_models: true
+context:
+  engine: compressor
+  protect_last_n: 6

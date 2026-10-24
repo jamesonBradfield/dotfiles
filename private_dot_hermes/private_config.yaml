@@ -1,0 +1,34 @@
+plugins:
+  enabled:
+  - homeassistant
+  - honcho
+  - hermes-lcm
+  disabled: []
+known_plugin_toolsets:
+  cli:
+  - homeassistant
+  acp:
+  - homeassistant
+  webhook:
+  - homeassistant
+_left_core_scoped:
+- homeassistant
+_left_core_installed:
+- homeassistant
+custom_providers:
+  llama-swap:
+    base_url: http://localhost:8080
+    discover_models: true
+context:
+  engine: lcm
+compression:
+  enabled: true
+  threshold: 0.4
+  target_ratio: 0.2
+  tail_mode: lean
+  protect_last_n: 6
+  in_place: true
+  abort_on_summary_failure: false
+auxiliary:
+  compression:
+    provider: main
