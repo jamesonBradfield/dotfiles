@@ -23,12 +23,26 @@ context:
   engine: lcm
 compression:
   enabled: true
-  threshold: 0.4
+  threshold: 0.35
   target_ratio: 0.2
   tail_mode: lean
-  protect_last_n: 6
+  protect_last_n: 4
   in_place: true
   abort_on_summary_failure: false
 auxiliary:
   compression:
-    provider: main
+    provider: custom
+    model: Mellum-2.1-12B-7700XT
+mcp_servers:
+  chezmoi_hygiene:
+    command: python3
+    args:
+    - /home/jamesontb/mcp-servers/chezmoi-hygiene/server.py
+    enabled: true
+lcm:
+  context_threshold: 0.35
+fallback_providers:
+- provider: opencode
+  model: space-bunny-free
+- provider: llm-keypool
+  model: gpt-oss-120b
