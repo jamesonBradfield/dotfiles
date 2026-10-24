@@ -12,7 +12,9 @@ hooks:
     # tight on the 12 GiB 7700 XT and no fit on the V320 without extreme quant.
     # No preload: Mellum cold-starts are fast enough that the on-demand load
     # is not the bottleneck the 27B's 1068s cold prefill was.
-    preload: []
+    preload:
+      - Mellum-2.1-12B-7700XT
+      - Mellum-2.1-12B-A2.5B
 models:
   Qwen3.6-27B-A3B-Coder-MTP-IQ2_M:
     name: '[7700XT] Qwen3.6-27B Coder IQ2_M (2x65k, -ncmoe 20, 58t/s)'
