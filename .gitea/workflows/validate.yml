@@ -1,0 +1,21 @@
+name: Validate Dotfiles
+on: [push]
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check llama-swap config syntax
+        run: |
+          if command -v llama-swap &> /dev/null; then
+            llama-swap --validate --config llama-swap/config.yaml || (echo "REGRESSION: llama-swap config invalid. See runbook." && exit 1)
+          else
+            echo "llama-swap not installed. Skipping validation."
+          fi
+      - name: Check hermes config syntax
+        run: |
+          python3 -c "import yaml; yaml.safe_load(open('hermes/config.yaml'))" || (echo "REGRESSION: hermes config invalid. See runbook." && exit 1)
+      - name: Log to Runbook (if regression)
+        if: failure()
+        run: |
+          echo "Regression detected at $(date). Config commit: $GITHUB_SHA. See runbook: box-sites/mellum-inference.md" >> $GITHUB_STEP_SUMMARY
