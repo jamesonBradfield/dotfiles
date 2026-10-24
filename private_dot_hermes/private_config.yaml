@@ -32,7 +32,7 @@ compression:
 auxiliary:
   compression:
     provider: custom
-    model: Mellum-2.1-12B-7700XT
+    model: Mellum-2.1-12B
 mcp_servers:
   chezmoi_hygiene:
     command: python3
