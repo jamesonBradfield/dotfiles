@@ -1,0 +1,145 @@
+_config_version: 51
+agent:
+  disabled_toolsets:
+  - delegation
+  - browser
+  - x_search
+  - tts
+  - vision
+  - video
+  - image_gen
+  - video_gen
+  - computer_use
+  - desktop_ui
+  - discord
+  - discord_admin
+  - homeassistant
+  - spotify
+  - bot_room
+  - connections
+  - cronjob
+  - yuanbao
+  - feishu_doc
+  - feishu_drive
+auxiliary:
+  compression:
+    api_key: local-key
+    base_url: http://127.0.0.1:8080/v1
+    context_length: 65536
+    model: Mellum-2.1-12B
+    provider: custom:llama-swap
+    timeout: 1200
+  title_generation:
+    api_key: local-key
+    base_url: http://127.0.0.1:8080/v1
+    model: Bonsai-8B-Q1_0
+    provider: custom:llama-swap
+compression:
+  enabled: true
+  target_ratio: 0.2
+  threshold: 0.35
+  protect_last_n: 4
+context:
+  engine: lcm
+fallback_providers:
+- api_key: local-key
+  base_url: http://127.0.0.1:8080/v1
+  model: Bonsai-8B-Q1_0
+  provider: custom:llama-swap
+kanban:
+  max_in_progress_per_profile: 1
+lcm:
+  context_threshold: 0.35
+model:
+  api_mode: chat_completions
+  base_url: http://127.0.0.1:8080/v1
+  default: Mellum-2.1-12B-A2.5B
+  models:
+  - context_length: 65536
+    id: custom:llama-swap/Dirk-Qwen3.8-9B-Q4_K_M
+  - context_length: 32768
+    id: custom:llama-swap/Nail-Qwen3.6-35B-A3B-UD-Q4_K_XL
+  - context_length: 65536
+    id: custom:llama-swap/Qwen3-30B-A3B-Instruct
+  - context_length: 65536
+    id: custom:llama-swap/Qwen3.8-27B-UD-Q4_K_M
+  - context_length: 32768
+    id: custom:llama-swap/Qwen3.8-27B-GSQ-RCO-IQ3_XXS-MTP
+  - context_length: 65536
+    id: custom:llama-swap/Dirk-Bonsai-27B-Q1_0
+  - context_length: 32768
+    id: custom:llama-swap/gpt-oss-20b
+  - context_length: 65536
+    id: custom:llama-swap/Dirk-Qwen3.8-9B-Q6_K
+  - context_length: 65536
+    id: custom:llama-swap/Dirk-9B-RAG
+  - context_length: 32768
+    id: custom:llama-swap/Nemotron-Orchestrator-8B
+  - context_length: 32768
+    id: custom:llama-swap/Qwen3.6-35B-A3B-IQ2_XXS
+  - context_length: 32768
+    id: custom:llama-swap/Qwen3.6-35B-A3B-Uncensored-HauhauCS-IQ2_M
+  - context_length: 65536
+    id: custom:llama-swap/Qwen3.6-27B-A3B-Coder-MTP-IQ2_M
+  - context_length: 65536
+    id: custom:llama-swap/Qwen3.8-2B
+  - context_length: 32768
+    id: custom:llama-swap/Bonsai-8B-Q1_0
+  - context_length: 65536
+    id: custom:llama-swap/Ternary-Bonsai-2-27B-PQ2_0
+  - context_length: 65536
+    id: custom:llama-swap/Ternary-Bonsai-2-27B-7700XT
+  - context_length: 131072
+    id: custom:llama-swap/Spark-RTN
+  - context_length: 131072
+    id: Spark-RTN
+  - context_length: 65536
+    id: Spark-X2.5-4B-IQ2_M
+  - context_length: 65536
+    id: LFM2.5-24B-A2B
+  - context_length: 65536
+    id: custom:llama-swap/Mellum-2.1-12B-A2.5B-Sharp
+  provider: llama-swap
+onboarding:
+  seen:
+    tool_progress_prompt: true
+plugins:
+  disabled: []
+  enabled:
+  - hermes-lcm
+  - qlora-collector
+providers:
+  llama-swap:
+    api_key: local-key
+    base_url: http://127.0.0.1:8080/v1
+    discover_models: true
+    name: llama-swap direct
+    request_timeout_seconds: 900
+    stale_timeout_seconds: 900
+skills:
+  external_dirs:
+  - /home/jamesontb/.config/hermes/skills-router
+tools:
+  tool_search:
+    defer:
+    - annotate_preview
+    - apply_layout
+    - close_terminal
+    - computer_use
+    - cronjob_manage
+    - desktop_preview
+    - desktop_project
+    - drive_preview
+    - focus_pane
+    - gui_tour
+    - image_generate
+    - process_manage
+    - read_terminal
+    - read_window_below
+    - session_search
+    - setup_mcp
+    - show_tip
+    - todo_list
+    - execute_code
+    - memory
+    enabled: auto

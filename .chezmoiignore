@@ -4,8 +4,17 @@
 .config/hermes/auth.json
 .config/hermes/oxibonsai/**
 .config/hermes/hermes_repo/**
+
+# Ignore profile runtime state (dbs, logs, sessions, lsp), but allow config.yaml
+.config/hermes/profiles/*/state.db*
+.config/hermes/profiles/*/lcm.db*
+.config/hermes/profiles/*/logs/**
+.config/hermes/profiles/*/sessions/**
+.config/hermes/profiles/*/lsp/**
+.config/hermes/profiles/*/cache/**
+.config/hermes/profiles/*/backups/**
+.config/hermes/profiles/*/state-snapshots/**
 .config/hermes/Python/**
-.config/hermes/profiles/**
 .config/hermes/hermes-agent/**
 .config/hermes/lsp/**
 .config/hermes/cache/**
