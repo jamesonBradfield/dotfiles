@@ -1,0 +1,9 @@
+#!/bin/sh
+# Auto-commit and push on session exit (cmdStop)
+# Ensures KV cache (apex-slot0.bin) and any pending changes are checkpointed.
+cd "$(git rev-parse --show-toplevel)" 2>/dev/null
+git add -A 2>/dev/null
+git diff --cached --quiet || {
+    git commit -m "auto: checkpoint $(date +%Y-%m-%dT%H:%M:%S)" 2>/dev/null
+    git push 2>/dev/null
+}
