@@ -1,0 +1,56 @@
+_config_version: 51
+agent:
+  disabled_toolsets:
+    - delegation
+    - tts
+    - vision
+    - video
+    - image_gen
+    - video_gen
+    - computer_use
+    - desktop_ui
+    - discord
+    - discord_admin
+    - homeassistant
+    - spotify
+    - bot_room
+    - connections
+    - cronjob
+    - yuanbao
+    - feishu_doc
+    - feishu_drive
+
+model:
+  provider: llama-swap
+  default: Qwen3.8-35B-A3B-APEX-MiniPlus
+  base_url: http://127.0.0.1:8080/v1
+  api_mode: chat_completions
+
+providers:
+  llama-swap:
+    name: llama-swap direct
+    base_url: http://127.0.0.1:8080/v1
+    api_key: local-key
+    discover_models: true
+    request_timeout_seconds: 900
+    stale_timeout_seconds: 900
+
+skills:
+  preload:
+    - ask-matt
+    - grilling
+    - grill-with-docs
+    - to-spec
+    - to-tickets
+    - triage
+    - codebase-design
+    - domain-modeling
+    - code-review
+  disabled: []
+
+tools:
+  enabled:
+    - kanban
+    - terminal
+    - file_ops
+    - clarify
