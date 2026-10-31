@@ -1,181 +1,54 @@
 model:
-  default: lfm2.5
-  provider: llama-swap
+  default: Mellum-2.1-12B-A2.5B
+  provider: custom:llama-swap
   base_url: http://127.0.0.1:8080/v1
   api_mode: chat_completions
   aliases:
-    swift(7700xt): custom:llama-swap/Swift-Bonsai-2-7700XT
-    swift(v320): custom:llama-swap/Swift-Bonsai-2-V320
+    coder: custom:llama-swap/Qwen3.8-Flash-Next-Coder
     coder27: custom:llama-swap/Qwen3.6-27B-A3B-Coder-MTP-IQ2_M
-    sparkfast: custom:llama-swap/Spark-RTN
-    apex: custom:llama-swap/Qwen3.8-35B-A3B-APEX-MiniPlus
-    spark: custom:llama-swap/Spark-X2.5-4B-IQ2_M
-    qwen30b: custom:llama-swap/Qwen3-30B-A3B-Instruct
-    dirk: custom:llama-swap/Dirk-Qwen3.8-9B-Q4_K_M
-    nail: custom:llama-swap/Nail-Qwen3.6-35B-A3B-UD-Q4_K_XL
-    qwen27b: custom:llama-swap/Qwen3.8-27B-UD-Q4_K_M
-    gsq27b: custom:llama-swap/Qwen3.8-27B-GSQ-RCO-IQ3_XXS-MTP
-    bonsai: custom:llama-swap/Dirk-Bonsai-27B-Q1_0
-    gptoss: custom:llama-swap/gpt-oss-20b
-    dirk6: custom:llama-swap/Dirk-Qwen3.8-9B-Q6_K
-    dirk-rag: custom:llama-swap/Dirk-9B-RAG
-    nemorch: custom:llama-swap/Nemotron-Orchestrator-8B
-    base35: custom:llama-swap/Qwen3.6-35B-A3B-IQ2_XXS
-    unc35: custom:llama-swap/Qwen3.6-35B-A3B-Uncensored-HauhauCS-IQ2_M
+    mellum: custom:llama-swap/Mellum-2.1-12B
+    spark: custom:llama-swap/Spark-X2.6-4B-GSQ-RCO
+    spark-1m: custom:llama-swap/Spark-X2.6-4B-GSQ-RCO
+    spark-fast: custom:llama-swap/Spark-RTN
+    flint: custom:llama-swap/Flint-40B-A2.5B
     tiny: custom:llama-swap/Qwen3.8-2B
-    bonsai8: custom:llama-swap/Bonsai-8B-Q1_0
-    qwen38-35b: custom:llama-swap/Qwen3.8-35B-A3B-APEX-MiniPlus
-    spark-rtn: custom:llama-swap/Spark-RTN
-    spark-chat: custom:llama-swap/Spark-RTN
-    mellum: custom:llama-swap/Mellum-2.1-12B-A2.5B
-    northmini: custom:llama-swap/North-Mini-Code-1.0
-    lfmunc: custom:llama-swap/LFM2.5-24B-A2B-Uncensored
-    lfm2.5: custom:llama-swap/LFM2.5-24B-A2B
-    agent: custom:llama-swap/Mellum-2.1-12B-A2.5B
-    keypool: custom:llm-keypool/gpt-oss-120b
-    bunny: opencode/space-bunny-free
-    nemotron: opencode/nemotron-3-ultra-free
-    exo: opencode/exo-free
-    sparkfree: opencode/muse-spark-1.3-contributor-free
-    lightning: opencode/nemotron-3.5-lightning-free
-    mimofree: opencode/mimo-v2.6-flash-free
+    bonsai: custom:llama-swap/Bonsai-8B-Q1_0
+    embed: custom:llama-swap/nomic-embed
+    qwen27b: custom:llama-swap/Qwen3.8-27B-UD-Q4_K_M
+    qwen30b: custom:llama-swap/Qwen3-30B-A3B-Instruct
+    nail: custom:llama-swap/Nail-Qwen3.6-35B-A3B-UD-Q4_K_XL
   models:
-    # 7700XT: Swift 65536 / 2 slots = 32768 per slot
-    - id: custom:llama-swap/Swift-Bonsai-2-7700XT
-      context_length: 32768
-    - id: llama-swap/Swift-Bonsai-2-7700XT
-      context_length: 32768
-    - id: Swift-Bonsai-2-7700XT
-      context_length: 32768
-    # V320: Swift 65536 / 2 slots = 32768 per slot
-    - id: custom:llama-swap/Swift-Bonsai-2-V320
-      context_length: 65536
-    - id: llama-swap/Swift-Bonsai-2-V320
-      context_length: 65536
-    - id: Swift-Bonsai-2-V320
-      context_length: 65536
-    # 7700XT: Coder 1 slot = 65536
-    - id: custom:llama-swap/Qwen3.6-27B-A3B-Coder-MTP-IQ2_M
-      context_length: 65536
-    # 7700XT: Spark RTN per-slot lane = --ctx-size 131072 / --parallel 1 = 131072.
-    # Was 65536, which matched the lane at the time but left only ~40k of
-    # conversation room above the 25,403-token Telegram prompt floor, so a
-    # drifted preflight estimate reached the wall and 400'd the turn
-    # (70,994 real vs 64,022 estimated on 2026-10-12).
-    - id: custom:llama-swap/Spark-RTN
-      context_length: 131072
-    - id: llama-swap/Spark-RTN
-      context_length: 131072
-    - id: Spark-RTN
-      context_length: 131072
-    # Vulkan1: Mellum-A2.5B 1 slot = 32768
-    - id: custom:llama-swap/Mellum-2.1-12B-A2.5B
-      context_length: 32768
-    - id: llama-swap/Mellum-2.1-12B-A2.5B
-      context_length: 32768
-    - id: Mellum-2.1-12B-A2.5B
-      context_length: 32768
-    # Vulkan1: North-Mini-Code 1 slot = 32768
-    - id: custom:llama-swap/North-Mini-Code-1.0
-      context_length: 32768
-    - id: llama-swap/North-Mini-Code-1.0
-      context_length: 32768
-    - id: North-Mini-Code-1.0
-      context_length: 32768
-    - id: custom:llama-swap/LFM2.5-24B-A2B
-      context_length: 131072
-    - id: LFM2.5-24B-A2B
-      context_length: 131072
-    # 7700XT: Tiny helper 1 slot = 65536
-    - id: custom:llama-swap/Qwen3.8-2B
-      context_length: 65536
-    # V320: APEX MiniPlus 1 slot = 65536
-    - id: custom:llama-swap/Qwen3.8-35B-A3B-APEX-MiniPlus
-      context_length: 65536
-    - id: llama-swap/Qwen3.8-35B-A3B-APEX-MiniPlus
-      context_length: 65536
-    - id: Qwen3.8-35B-A3B-APEX-MiniPlus
-      context_length: 65536
-    # V320: Spark Multi-slot 524288 / 8 slots = 65536 per slot
-    - id: custom:llama-swap/Spark-X2.5-4B-IQ2_M
-      context_length: 65536
-    # V320: Spark Background 131072 / 4 slots = 32768 per slot
-    - id: custom:llama-swap/Spark-BG
-      context_length: 32768
-    # V320: Dirk 9B variants
-    - id: custom:llama-swap/Dirk-Qwen3.8-9B-Q4_K_M
-      context_length: 65536
-    - id: custom:llama-swap/Dirk-Qwen3.8-9B-Q6_K
-      context_length: 65536
-    - id: custom:llama-swap/Dirk-9B-RAG
-      context_length: 65536
-    - id: custom:llama-swap/Dirk-Bonsai-27B-Q1_0
-      context_length: 65536
-      # V320: LFM2.5 8B Background. Server runs --ctx-size 65536 with NO
-      # --parallel, so the whole window is one slot: 65536. The old 8192 here
-      # (left over from a 32k/4-slot layout) is smaller than Hermes' own ~22k
-      # first-turn system prompt, so every turn overflowed its declared window.
-    - id: custom:llama-swap/LFM2.5-8B-A1B-V320
-      context_length: 65536
-    - id: llama-swap/LFM2.5-8B-A1B-V320
-      context_length: 65536
-    - id: LFM2.5-8B-A1B-V320
-      context_length: 65536
-    - id: custom:llama-swap/Nemotron-Orchestrator-8B
-      context_length: 32768
-    - id: custom:llama-swap/gpt-oss-20b
-      context_length: 32768
-    - id: custom:llama-swap/Qwen3.6-35B-A3B-IQ2_XXS
-      context_length: 32768
-    - id: custom:llama-swap/Qwen3.6-35B-A3B-Uncensored-HauhauCS-IQ2_M
-      context_length: 32768
-    # Dual-GPU Models
-    - id: custom:llama-swap/Qwen3.8-27B-UD-Q4_K_M
-      context_length: 65536
-    - id: custom:llama-swap/Qwen3.8-27B-GSQ-RCO-IQ3_XXS-MTP
-      context_length: 32768
-    - id: custom:llama-swap/Nail-Qwen3.6-35B-A3B-UD-Q4_K_XL
-      context_length: 32768
-    - id: custom:llama-swap/Genesis-APEX-micro-35B-A3B-MTP
-      context_length: 65536
-    # CPU Models
-    - id: custom:llama-swap/Qwen3-30B-A3B-Instruct
-      context_length: 65536
-    - id: custom:llama-swap/Bonsai-8B-Q1_0
-      context_length: 16384
-    # OpenCode free tier via the local bridge (see providers.opencode)
-    - id: opencode/space-bunny-free
-      context_length: 1048576
-    - id: opencode/nemotron-3-ultra-free
-      context_length: 1000000
-    - id: opencode/exo-free
-      context_length: 1048576
-    - id: opencode/muse-spark-1.3-contributor-free
-      context_length: 1048576
-    - id: opencode/step-5-preview-free
-      context_length: 1000000
-    - id: opencode/longcat-2.5-preview-free
-      context_length: 1000000
-    - id: opencode/cat-jam-free
-      context_length: 262144
-    - id: opencode/nemotron-3.5-lightning-free
-      context_length: 262144
-    - id: opencode/mimo-v2.6-flash-free
-      context_length: 200000
-  api_key: local-key
+  - id: custom:llama-swap/Mellum-2.1-12B
+    context_length: 131072
+  - id: custom:llama-swap/Qwen3.8-Flash-Next-Coder
+    context_length: 65536
+  - id: custom:llama-swap/Spark-X2.6-4B-GSQ-RCO
+    context_length: 1048576
+  - id: custom:llama-swap/Spark-RTN
+    context_length: 262144
+  - id: custom:llama-swap/Flint-40B-A2.5B
+    context_length: 32768
+  - id: custom:llama-swap/Qwen3.6-27B-A3B-Coder-MTP-IQ2_M
+    context_length: 65536
+  - id: custom:llama-swap/Qwen3.8-2B
+    context_length: 65536
+  - id: custom:llama-swap/Bonsai-8B-Q1_0
+    context_length: 65536
+  - id: custom:llama-swap/Qwen3.8-27B-UD-Q4_K_M
+    context_length: 65536
+  - id: custom:llama-swap/Nail-Qwen3.6-35B-A3B-UD-Q4_K_XL
+    context_length: 32768
+  - id: custom:llama-swap/nomic-embed
+    context_length: 8192
 providers:
-  # OpenCode free tier, exposed as an OpenAI-compatible endpoint by
-  # ~/opencode-hermes-bridge/bridge.py. Requires that bridge to be running.
-  opencode:
-    name: opencode free
-    base_url: http://127.0.0.1:8788/v1
-    api_key: local-key
-    discover_models: true
-    request_timeout_seconds: 900
-    stale_timeout_seconds: 900
   llm-keypool:
     name: llm-keypool
     base_url: http://127.0.0.1:8005/v1
+    api_key: local-key
+    discover_models: true
+  llm-keypool-judge:
+    name: llm-keypool judge reserve
+    base_url: http://127.0.0.1:8006/v1
     api_key: local-key
     discover_models: true
   llama-swap:
@@ -183,12 +56,6 @@ providers:
     base_url: http://127.0.0.1:8080/v1
     api_key: local-key
     discover_models: true
-    # Cold first-turn prefill on a 27B PQ2_0 lane measured 1068s under Hermes
-    # (~25.7k tok prompt = 29 tool schemas + system prompt + conversation), which
-    # overruns the old 900s and only finished via llama-swap's upstream
-    # disconnect-recovery path. 1800s clears it with headroom. Warm turns are
-    # unaffected: repeat prefill is ~0.3-0.5s. stale_timeout_seconds tracks
-    # request_timeout_seconds so a slow-but-alive stream is not treated as dead.
     request_timeout_seconds: 1800
     stale_timeout_seconds: 1800
 database:
@@ -200,26 +67,25 @@ agent:
   service_tier: ''
   fast_auto_seconds: 60
   disabled_toolsets:
-    - a2a
-    - bot_room
-    - browser
-    - clarify
-    - code_execution
-    - computer_use
-    - desktop_ui
-    - discord_admin
-    - feishu_doc
-    - feishu_drive
-    - homeassistant
-    - image_gen
-    - spotify
-    - stt
-    - tts
-    - video
-    - video_gen
-    - x_search
-    - yuanbao
-    - context_engine
+  - a2a
+  - bot_room
+  - clarify
+  - code_execution
+  - computer_use
+  - desktop_ui
+  - discord_admin
+  - feishu_doc
+  - feishu_drive
+  - homeassistant
+  - image_gen
+  - spotify
+  - stt
+  - tts
+  - video
+  - video_gen
+  - x_search
+  - yuanbao
+  - context_engine
   verbose: false
   reasoning_effort: low
   personalities: {}
@@ -238,9 +104,10 @@ browser:
   inactivity_timeout: 120
   extension_control:
     enabled: false
+  cloud_provider: local
 tool_loop_guardrails:
   warnings_enabled: true
-  hard_stop_enabled: false
+  hard_stop_enabled: true
   non_interactive_hard_stop_enabled: true
   warn_after:
     exact_failure: 2
@@ -254,9 +121,11 @@ compression:
   enabled: true
   checkpoint_required: false
   progress_notices: false
-  threshold: 0.85
+  threshold: 0.35
   target_ratio: 0.2
-  protect_last_n: 10
+  protect_last_n: 4
+  in_place: true
+  abort_on_summary_failure: false
 prompt_caching:
   cache_ttl: 5m
 display:
@@ -278,7 +147,7 @@ dashboard:
   theme: midnight
   public_url: http://hermes.loc
 stt:
-  enabled: true
+  enabled: false
   language: en
   local:
     model: base
@@ -286,7 +155,7 @@ stt:
     model: whisper-1
     language: ''
 context:
-  engine: lcm
+  engine: ariadne
 memory:
   memory_enabled: true
   user_profile_enabled: true
@@ -295,159 +164,203 @@ memory:
   nudge_interval: 10
   provider: honcho
 delegation:
-  model: space-bunny-free
-  provider: auto
+  model: gpt-oss-120b
+  provider: llm-keypool
   max_iterations: 250
 skills:
+  external_dirs:
+  - ~/.hermes/skills
   creation_nudge_interval: 15
   disabled:
-    - Prompt
-    - agent-drivable-cli
-    - agent-harness-trial
-    - airtable
-    - apollo-sunshine-streaming
-    - architecture-diagram
-    - arxiv
-    - ascii-art
-    - ascii-video
-    - ast-surgical-code-repair
-    - background-job-hygiene
-    - baoyu-infographic
-    - blocked-page-recovery
-    - box
-    - cachyos-gpu-fan-control
-    - cachyos-kernel-rebuild
-    - claude-code
-    - claude-design
-    - claude-handoff
-    - cloud-gpu-training-runs
-    - codebase-inspection
-    - codex
-    - comfyui
-    - companion-clis
-    - competitor-news-monitor
-    - computer-use
-    - cpu-llm-inference-tuning
-    - cruft-consolidation-and-handoff
-    - deep-research-commissioning
-    - desktop-automation-setup
-    - digital-frontal-lobe
-    - dirk-gguf-build
-    - document-to-action-items
-    - docx
-    - dogfood
-    - evaluating-llms-harness
-    - excalidraw
-    - fine-tuning-datasets
-    - flash
-    - gguf-model-customization
-    - gguf-template-swap
-    - gif-search
-    - github-auth
-    - godot-csg
-    - godot-gdscript
-    - godot-mcp-toolkit
-    - google-workspace
-    - grounded-citations
-    - hermes-agent-skill-authoring
-    - hermes-batch-trajectory-generation
-    - hermes-context-compression
-    - hermes-kanban-swarms
-    - hermes-remote-access
-    - hermes-skill-library-audit
-    - hermes-skills-visibility
-    - hermes-state-recovery
-    - hf-repo-downloads
-    - huggingface-hub
-    - humanizer
-    - inspecting-hermes-desktop-dom
-    - linux-fan-control
-    - llama-cpp
-    - llama-cpp-serve-tuning
-    - llama-swap-model-selection
-    - llm-eval-statistics
-    - llm-inference-benchmarking
-    - llm-inference-benchmarks
-    - llm-wiki
-    - local-llm-batch-jobs
-    - local-llm-benchmarking
-    - local-llm-digest-jobs
-    - local-llm-inference-tuning
-    - local-model-validation
-    - local-rag-stack
-    - long-running-local-jobs
-    - lora-training-verification
-    - manim-video
-    - maps
-    - mcp-extension-creator
-    - mcp-server-authoring
-    - meeting-action-items
-    - mullvad-vpn
-    - nano-pdf
-    - neovim-plugin-development
-    - nexus-collection-download-bot
-    - node-inspect-debugger
-    - notion
-    - nvim-headless-testing
-    - obsidian
-    - ocr-and-documents
-    - opencode
-    - openhue
-    - p5js
-    - pdf
-    - popular-web-designs
-    - powerpoint
-    - pretext
-    - product-price-monitor
-    - python-debugpy
-    - rag-ingest-operations
-    - reddit-reading
-    - requesting-code-review
-    - rocmfpx-requant
-    - rss-feeds
-    - runpod
-    - runpod-mcp
-    - runpod-migrate
-    - runpod-templates
-    - runpod-usage
-    - runpodctl
-    - serving-llms-vllm
-    - sft-data-pipeline
-    - sketch
-    - songsee
-    - songwriting-and-ai-music
-    - systematic-debugging
-    - tailnet-service-access
-    - teams-meeting-pipeline
-    - touchdesigner-mcp
-    - unsloth
-    - weekly-review-planning
-    - weights-and-biases
-    - windows-folder-relocation
-    - windows-network-sharing
-    - windows-process-diagnostics
-    - xlsx
-    - xurl
-    - youtube-content
+  - Prompt
+  - agent-drivable-cli
+  - agent-harness-trial
+  - airtable
+  - apollo-sunshine-streaming
+  - apu-memory-tuner
+  - architecture-diagram
+  - arxiv
+  - ascii-art
+  - ascii-video
+  - asd-ste100
+  - ask-matt
+  - ast-surgical-code-repair
+  - background-job-hygiene
+  - baoyu-infographic
+  - benchmark-result-consolidation
+  - blocked-page-recovery
+  - box
+  - cachyos-gpu-fan-control
+  - cachyos-kernel-rebuild
+  - claude-code
+  - claude-design
+  - claude-handoff
+  - cloud-gpu-training-runs
+  - code-review
+  - codebase-design
+  - codebase-inspection
+  - codex
+  - comfyui
+  - companion-clis
+  - competitor-news-monitor
+  - computer-use
+  - cpu-llm-inference-tuning
+  - credential-isolation
+  - cruft-consolidation-and-handoff
+  - deep-research
+  - deep-research-commissioning
+  - design-md
+  - desktop-automation-setup
+  - diagnosing-bugs
+  - digital-frontal-lobe
+  - dirk-gguf-build
+  - document-to-action-items
+  - docx
+  - dogfood
+  - durable-memory-editing
+  - email-client-operations
+  - email-inbox-triage
+  - eval-post-processing
+  - evaluating-external-integrations
+  - evaluating-llms-harness
+  - excalidraw
+  - fine-tuning-datasets
+  - flash
+  - gate-levers-against-repo-results
+  - gateway-custom-commands
+  - gguf-artifact-acquisition
+  - gguf-model-customization
+  - gguf-quantization
+  - gguf-template-swap
+  - gif-search
+  - git-guardrails-claude-code
+  - github-auth
+  - github/codebase-inspection
+  - gmail-bulk-cleanup
+  - godot-csg
+  - godot-gdscript
+  - godot-mcp-toolkit
+  - google-workspace
+  - gpu-lane-yield
+  - gpu-optimization
+  - grounded-citations
+  - handoff
+  - hermes-agent-skill-authoring
+  - hermes-batch-trajectory-generation
+  - hermes-context-compression
+  - hermes-kanban-swarms
+  - hermes-local-model-lanes
+  - hermes-profile-model-config
+  - hermes-remote-access
+  - hermes-skill-library-audit
+  - hermes-skills-visibility
+  - hermes-state-recovery
+  - hf-repo-downloads
+  - himalaya
+  - host-memory-pressure-triage
+  - huggingface-hub
+  - humanizer
+  - implement
+  - implement-spec
+  - inspecting-hermes-desktop-dom
+  - linux-fan-control
+  - llama-cpp
+  - llama-cpp-serve-tuning
+  - llama-swap-model-selection
+  - llm-eval-statistics
+  - llm-inference-benchmarking
+  - llm-inference-benchmarks
+  - llm-wiki
+  - local-llm-batch-jobs
+  - local-llm-benchmarking
+  - local-llm-digest-jobs
+  - local-llm-inference-tuning
+  - local-model-validation
+  - local-rag-stack
+  - long-running-local-jobs
+  - lora-training-verification
+  - manim-video
+  - maps
+  - mcp-extension-creator
+  - mcp-server-authoring
+  - meeting-action-items
+  - mullvad-vpn
+  - nano-pdf
+  - neovim-plugin-development
+  - nexus-collection-download-bot
+  - node-inspect-debugger
+  - notion
+  - nvim-headless-testing
+  - obsidian
+  - ocr-and-documents
+  - opencode
+  - openhue
+  - p5js
+  - pdf
+  - popular-web-designs
+  - powerpoint
+  - pretext
+  - product-price-monitor
+  - python-debugpy
+  - rag-ingest-operations
+  - reddit-reading
+  - requesting-code-review
+  - rss-feeds
+  - runpod
+  - runpod-mcp
+  - runpod-migrate
+  - runpod-templates
+  - runpod-usage
+  - runpodctl
+  - serving-llms-vllm
+  - sft-data-pipeline
+  - sketch
+  - songsee
+  - songwriting-and-ai-music
+  - systematic-debugging
+  - tailnet-service-access
+  - teams-meeting-pipeline
+  - touchdesigner-mcp
+  - unsloth
+  - weekly-review-planning
+  - weights-and-biases
+  - windows-folder-relocation
+  - windows-network-sharing
+  - windows-process-diagnostics
+  - xlsx
+  - xurl
+  - youtube-content
 plugins:
   enabled:
-    - hermes-lcm
-    - homeassistant
-    - honcho
-    - shell-cmd
+  - antigravity-oauth
+  - ariadne-compactor
+  - disk-cleanup
+  - homeassistant
+  - honcho
+  - kanban-stream
+  - oc-free-provider
+  - qlora-collector
+  - rtk-rewrite-docker
+  - shell-cmd
   entries:
     hermes-lcm:
       allow_tool_override: false
+    rtk-rewrite-docker:
+      settings:
+        backends:
+        - local
   disabled: []
 kanban:
-  review_dispatch: true
-  orchestrator_profile: ''
+  review_dispatch: false
+  orchestrator_profile: fast
   default_assignee: default
   max_in_progress_per_profile: 1
   auto_decompose_per_tick: 2
-  dispatch_stale_timeout_seconds: 14400
-  max_in_progress: 2
-  auto_decompose: false
+  failure_limit: 3
+  reconcile_orphans: true
+  dispatch_stale_timeout_seconds: 1800
+  max_in_progress: 3
+  auto_decompose: true
 code_execution:
   timeout: 300
   max_tool_calls: 50
@@ -482,6 +395,7 @@ gateway:
   api_server:
     max_concurrent_runs: 10
   multiplex_profiles: true
+  profile_routes: []
 streaming:
   enabled: true
 onboarding:
@@ -497,7 +411,7 @@ updates:
   pre_update_backup: false
   backup_keep: 5
   non_interactive_local_changes: stash
-_config_version: 50
+_config_version: 51
 session_reset:
   mode: none
   idle_minutes: 1440
@@ -505,32 +419,38 @@ session_reset:
 group_sessions_per_user: true
 platform_toolsets:
   delegation:
-    - delegation
+  - delegation
   cli:
-    - connections
-    - context_engine
-    - cronjob
-    - file
-    - skills
-    - terminal
-    - vision
-    - web
+  - terminal
+  - web
   telegram:
-    - hermes-telegram
+  - hermes-telegram
+  - clarify
   discord:
-    - hermes-discord
+  - browser
+  - connections
+  - cronjob
+  - delegation
+  - file
+  - memory
+  - session_search
+  - skills
+  - terminal
+  - todo
+  - vision
+  - web
   whatsapp:
-    - hermes-whatsapp
+  - hermes-whatsapp
   slack:
-    - hermes-slack
+  - hermes-slack
   signal:
-    - hermes-signal
+  - hermes-signal
   homeassistant:
-    - hermes-homeassistant
+  - hermes-homeassistant
   qqbot:
-    - hermes-qqbot
+  - hermes-qqbot
   yuanbao:
-    - hermes-yuanbao
+  - hermes-yuanbao
 smart_model_routing:
   enabled: false
 mcp_servers:
@@ -545,6 +465,17 @@ mcp_servers:
     enabled: true
   context7:
     url: https://mcp.context7.com/mcp
+    enabled: true
+  headroom:
+    command: /home/jamesontb/.local/bin/headroom
+    args:
+    - mcp
+    - serve
+    enabled: true
+  chezmoi_hygiene:
+    command: python3
+    args:
+    - /home/jamesontb/mcp-servers/chezmoi-hygiene/server.py
     enabled: true
 platforms:
   discord:
@@ -562,82 +493,239 @@ platforms:
       user_id: '7732673247'
       thread_id: '1'
     extra:
+      status_indicator: true
+      status_online: "🟢 Online (7700XT / V320 Swarm)"
+      status_offline: "🔴 Offline"
       command_menu:
+        max_commands: 60
         priority_mode: prepend
         priority:
-          - sh
+        - kanban
+        - status
+        - profile
+        - model
+        - diff
+        - new
+        - reset
+        - topic
+        - sh
+      group_topics:
+      - chat_id: -1004314641716
+        topics:
+        - name: General
+          thread_id: 1
+        - name: Monitors
+          thread_id: 8
+        - name: Comms
+          thread_id: 9
+          skill: himalaya
+        - name: Career
+          thread_id: 10
+        - name: Hardware
+          thread_id: 11
+      channel_prompts:
+        '-1004314641716': 'You are Wintermute, the operational AI orchestrator for
+          the local dual-GPU cluster (RX 7700 XT + Spark V320).
+
+          Keep responses concise, technical, and action-oriented. Reference cards
+          and tailnet surfaces directly.
+
+          '
+        '1': 'General Operations Topic (Wintermute).
+
+          Primary interactive interface for cluster operations, task management, code
+          architecture queries, and triage.
+
+          Dual-GPU Topology: RX 7700 XT (12GB VRAM, ROCm 6.4) and Spark V320 (32GB
+          VRAM, Vulkan).
+
+          Web surfaces: Runbooks (:8892/8893), Kanban (:9120/8893), Diff Viewer (:8893/diff).
+
+          '
+        '8': 'Monitors & Systems Operations Topic.
+
+          Automated watchdog alerting, ITIL 4 Incident & Problem Management, lane
+          health status, and root cause analysis (RCA).
+
+          All incidents and recurring problems are tracked against KEDB in ~/Documents/systems/runbooks/
+          and Kanban cards.
+
+          Inspect diffs via http://100.111.129.0:8893/diff?task=<task_id> or Telegram
+          WebApp.
+
+          '
+        '9': 'Comms & Correspondence Topic.
+
+          Daily email summaries, inbox triage, and correspondence drafting via Himalaya
+          CLI.
+
+          '
+        '10': 'Career & Opportunities Topic.
+
+          Automated job watches, Stoke Space internship monitoring, application tracking,
+          and professional queries.
+
+          '
+        '11': 'Hardware & Supply Topic.
+
+          Memory topology evaluation, DDR4/DDR5 kit trackers, GPU benchmarks, and
+          pricing evaluation.
+
+          '
 auxiliary:
   compression:
-    provider: auto
-    model: ''
+    provider: custom
+    model: Mellum-2.1-12B
     context_length: 65536
     timeout: 1800
   kanban_decomposer:
-    provider: auto
-    model: ''
+    provider: custom
+    model: Qwen3.8-Flash-Next-Coder
+  goal_judge:
+    provider: llm-keypool-judge
+    model: gemini-3.5-flash
+    api_key: local-key
+    timeout: 60
   profile_describer:
-    provider: auto
-    model: ''
+    provider: custom
+    model: Mellum-2.1-12B-A2.5B
   background_review:
     enabled: false
   title_generation:
-    provider: auto
-    model: ''
+    provider: custom
+    model: Mellum-2.1-12B-A2.5B
+  curator:
+    provider: custom
+    model: Mellum-2.1-12B-A2.5B
+  vision:
+    provider: custom
+    model: Mellum-2.1-12B-A2.5B
+  skills_hub:
+    provider: custom
+    model: Mellum-2.1-12B-A2.5B
+  approval:
+    provider: custom
+    model: Mellum-2.1-12B-A2.5B
+  review:
+    provider: custom
+    model: Mellum-2.1-12B-A2.5B
+  mcp:
+    provider: custom
+    model: Mellum-2.1-12B-A2.5B
+  voice_chat:
+    provider: custom
+    model: Mellum-2.1-12B-A2.5B
+  triage_specifier:
+    provider: custom
+    model: Qwen3.8-Flash-Next-Coder
 approvals:
   destructive_slash_confirm: false
 lcm:
-  context_threshold: 0.5
+  context_threshold: 0.35
   cache_friendly_condensation_enabled: true
 model_aliases:
   llamaswap:
-    model: Qwen3.6-27B-A3B-Coder-MTP-IQ2_M
+    model: Mellum-2.1-12B
     provider: custom
     base_url: http://127.0.0.1:8080/v1
     api_key: local-key
 fallback_providers:
-  - provider: ''
-    model: ''
-  - provider: ''
-    model: ''
+- provider: llm-keypool
+  model: gpt-oss-120b
 known_plugin_toolsets:
   delegation:
-    - homeassistant
+  - homeassistant
   cli:
-    - a2a
-    - homeassistant
+  - a2a
+  - homeassistant
   acp:
-    - homeassistant
+  - homeassistant
   webhook:
-    - homeassistant
+  - homeassistant
+  discord:
+  - a2a
+  - homeassistant
 _left_core_scoped:
-  - homeassistant
+- homeassistant
 _left_core_installed:
-  - homeassistant
+- homeassistant
 known_builtin_toolsets:
   cli:
-    - browser
-    - clarify
-    - code_execution
-    - computer_use
-    - connections
-    - context_engine
-    - cronjob
-    - delegation
-    - discord
-    - discord_admin
-    - file
-    - image_gen
-    - kanban
-    - memory
-    - session_search
-    - skills
-    - stt
-    - terminal
-    - todo
-    - tts
-    - video
-    - video_gen
-    - vision
-    - web
-    - x_search
-    - yuanbao
+  - browser
+  - clarify
+  - code_execution
+  - computer_use
+  - connections
+  - context_engine
+  - cronjob
+  - delegation
+  - discord
+  - discord_admin
+  - file
+  - image_gen
+  - kanban
+  - memory
+  - session_search
+  - skills
+  - stt
+  - terminal
+  - todo
+  - tts
+  - video
+  - video_gen
+  - vision
+  - web
+  - x_search
+  - yuanbao
+  discord:
+  - browser
+  - clarify
+  - code_execution
+  - computer_use
+  - connections
+  - context_engine
+  - cronjob
+  - delegation
+  - discord
+  - discord_admin
+  - file
+  - image_gen
+  - kanban
+  - memory
+  - session_search
+  - skills
+  - stt
+  - terminal
+  - todo
+  - tts
+  - video
+  - video_gen
+  - vision
+  - web
+  - x_search
+  - yuanbao
+moa:
+  presets:
+    default:
+      reference_models:
+      - provider: openai-codex
+        model: gpt-5.5
+        enabled: false
+      - provider: openrouter
+        model: deepseek/deepseek-v4-pro
+        enabled: false
+      degraded_reference_policy: loud
+      fanout: user_turn
+  reference_models:
+  - provider: openai-codex
+    model: gpt-5.5
+    enabled: false
+  - provider: openrouter
+    model: deepseek/deepseek-v4-pro
+    enabled: false
+  aggregator:
+    provider: openrouter
+    model: anthropic/claude-opus-4.8
+  degraded_reference_policy: loud
+  fanout: user_turn
+  enabled: true
