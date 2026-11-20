@@ -119,3 +119,9 @@ benchmarks/gitea-loc-dns-fix.sh
 # ~/.bashrc is managed again, for BOTH OSes, by private_dot_bashrc.tmpl: the Windows body is the
 # Git Bash file verbatim (byte-identical, verified), the Linux body is aliases plus exports whose
 # values come from chezmoi.toml [data]. The private_ prefix renders it 0600. No ignore rule needed.
+
+# Editor and script backups. A recursive `chezmoi add <dir>` sweeps these in and they are never
+# real config; ten of them reached the source tree on 2026-11-19 and had to be forgotten by hand.
+*.bak*
+*.backup
+*.orig
