@@ -48,5 +48,5 @@ Run the syntax gate harness against a candidate model:
 python3 ~/projects/ariadne/syntax_gate.py --model "<model_alias_or_endpoint>" --suite ariadne-v2.3-ast-20261027
 
 # Benchmark execution with telemetry capture
-python3 ~/overnight/tools/run_llm_benchmarks.py --gate ariadne --model "<model_name>"
+python3 ~/projects/theseus-ops/tools/run_llm_benchmarks.py --gate ariadne --model "<model_name>"
 ```
