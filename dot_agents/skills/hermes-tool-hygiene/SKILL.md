@@ -58,7 +58,7 @@ the marker again** — that costs two calls to discover each time.
   then `read_file`. Compound commands return the marker, an empty string, or nothing, and each
   blind retry costs a turn.
 - Reliable route, one intended call:
-  `/home/jamesontb/overnight/tools/ccr-get <id> > /tmp/x.txt 2>&1` then `read_file /tmp/x.txt`.
+  `/home/jamesontb/projects/theseus-ops/tools/ccr-get <id> > /tmp/x.txt 2>&1` then `read_file /tmp/x.txt`.
   Redirect first, read second; never let `ccr-get` print straight to the console.
 - A skill whose *description* is itself a marker still loads, and `skill_view` reports
   `description: <<ccr:...>>`. The skill is usable; the index entry is degraded until the skill file
