@@ -71,7 +71,7 @@ The `hermes-jobs` plugin exposes `jobs_queue` (add, list, retry) and `jobs_statu
 plain CLIs, so a cron wrapper works with no gateway in the path.
 
 Binaries live in `~/.config/hermes/plugins/hermes-jobs/bin/`.
-The entries in `~/overnight/tools/` are symlinks, so one source serves both.
+The entries in `~/projects/theseus-ops/tools/` are symlinks, so one source serves both.
 
 ## Pitfalls
 
