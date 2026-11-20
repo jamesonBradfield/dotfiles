@@ -229,59 +229,14 @@
   }
 
   // md_render drops YAML frontmatter, so a claim would be read without its
-  // instrument and a note without its question — the two fields that make each
-  // one checkable. The strip restores them; field order is deliberate.
-  var PROP_ORDER = {
-    claim: ["status", "verdict", "instrument", "population", "date", "claim_id"],
-    note: ["status", "question", "grounds", "created", "note_id"],
+  // instrument and a note without its question. Three levels only:
+  //   1. status is a chip on the meta line (it is the state of the note),
+  //   2. the question / verdict is the lead paragraph of the document,
+  //   3. everything else is behind one collapsed "fields" row.
+  var REST_FIELDS = {
+    claim: ["instrument", "population", "date", "claim_id"],
+    note: ["grounds", "created", "note_id"],
   };
-
-  function PropStrip(props) {
-    var fm = props.fm || {};
-    if (!fm.claim_id && !fm.note_id) return null;
-    var kind = fm.claim_id ? "claim" : "note";
-    var keys = PROP_ORDER[kind].filter(function (k) { return fm[k]; });
-    if (!keys.length) return null;
-    return h(
-      "div",
-      { className: "rb-props rb-props--" + kind },
-      keys.map(function (k) {
-        return h(
-          "div",
-          { key: k, className: "rb-prop" + (k === "question" ? " rb-prop--wide" : "") },
-          h("span", { className: "rb-k" }, k),
-          h("span", { className: "rb-v" }, fm[k])
-        );
-      })
-    );
-  }
-
-  function EdgeRow(props) {
-    var items = props.items || [];
-    if (!items.length) return null;
-    return h(
-      "div",
-      { className: "rb-edge" },
-      h("span", { className: "rb-edge-k" }, props.label),
-      items.map(function (it, i) {
-        var external = !!it.external;
-        var name = it.title || it.target || it.source;
-        var text = (it.label ? it.label + " · " : "") + (external ? it.target : name);
-        if (it.path) {
-          return h(
-            "button",
-            { key: i, className: "rb-pill rb-pill--tiny", title: it.path, onClick: function () { props.onOpen(it.path); } },
-            text
-          );
-        }
-        return h(
-          "span",
-          { key: i, className: "rb-pill rb-pill--tiny rb-pill--ghost", title: it.target || it.source },
-          text + (external ? "" : " · missing")
-        );
-      })
-    );
-  }
 
   function DocList(props) {
     var docs = props.docs;
@@ -334,6 +289,10 @@
     var source = sourceState[0], setSource = sourceState[1];
     var sourcesState = useState([]);
     var sources = sourcesState[0], setSources = sourcesState[1];
+    // Tags are a power filter, not a first move: 18 pills cost 193px of the
+    // sidebar before the first document. Collapsed by default.
+    var tagsOpenState = useState(false);
+    var tagsOpen = tagsOpenState[0], setTagsOpen = tagsOpenState[1];
 
     var curState = useState(null);
     var cur = curState[0], setCur = curState[1];
@@ -429,7 +388,14 @@
     // Markdown links inside a rendered doc point at the standalone viewer's
     // /doc?p=… routes, which do not exist in the dashboard. Keep them in-tab.
     function onContentClick(ev) {
-      var a = ev.target && ev.target.closest ? ev.target.closest("a") : null;
+      var t = ev.target;
+      var wl = t && t.closest ? t.closest("[data-wl]") : null;
+      if (wl) {
+        ev.preventDefault();
+        openDoc(wl.getAttribute("data-wl"));
+        return;
+      }
+      var a = t && t.closest ? t.closest("a") : null;
       if (!a) return;
       var href = a.getAttribute("href") || "";
       if (href.indexOf("/doc?p=") === 0) {
@@ -441,9 +407,43 @@
       }
     }
 
+    // Nav names, not corpus names: the source list is "overnight run" and
+    // "runbook + queue", which are accurate and useless as tab labels.
+    var SOURCE_LABELS = {
+      "": "All",
+      "overnight run": "Reports",
+      "atomic notes": "Notes",
+      "claims": "Claims",
+      "journal": "Journal",
+      "notes": "Home",
+      "lanes": "Lanes",
+      "systems wiki": "Wiki",
+      "spark benchmarks": "Bench",
+      "runbook + queue": "Queue",
+    };
+    function sourceLabel(s) { return SOURCE_LABELS[s] || s; }
+
     var sidebar = h(
       "aside",
       { className: "rb-sidebar" },
+      h(
+        "div",
+        { className: "rb-tabs" },
+        [""].concat(sources).map(function (s) {
+          var n = s ? docs.filter(function (d) { return d.source === s; }).length : total;
+          return h(
+            "button",
+            {
+              key: s || "all",
+              className: "rb-tab" + (source === s ? " rb-tab--on" : ""),
+              onClick: function () { setSource(s); },
+              title: s ? s + " (" + n + ")" : "everything in the index",
+            },
+            sourceLabel(s),
+            s ? h("span", { className: "rb-tab-n" }, n) : null
+          );
+        })
+      ),
       h(
         "div",
         { className: "rb-controls" },
@@ -459,48 +459,46 @@
           {
             className: "rb-sort",
             value: sort,
+            title: "Sort order",
             onChange: function (e) { setSort(e.target.value); },
           },
           h("option", { value: "newest" }, "Newest"),
           h("option", { value: "az" }, "A–Z"),
           h("option", { value: "source" }, "Source")
-        ),
-        h(
-          "select",
-          {
-            className: "rb-sort rb-sourcesel" + (source ? " rb-sort--on" : ""),
-            value: source,
-            title: "Filter by corpus",
-            onChange: function (e) { setSource(e.target.value); },
-          },
-          h("option", { value: "" }, "All sources"),
-          sources.map(function (s) {
-            return h("option", { key: s, value: s }, s);
-          })
         )
       ),
       h(
         "div",
-        { className: "rb-pills" },
-        tag
+        { className: "rb-tagrow" },
+        h(
+          "button",
+          {
+            className: "rb-tagtoggle" + (tagsOpen || tag ? " rb-tagtoggle--on" : ""),
+            onClick: function () { setTagsOpen(!tagsOpen); },
+            title: "Filter by tag",
+          },
+          tag ? "#" + tag + " ✕" : "Tags",
+          tag ? null : h("span", { className: "rb-tab-n" }, tags.length),
+          h("span", { className: "rb-caret" }, tagsOpen || tag ? "▴" : "▾")
+        ),
+        tagsOpen || tag
           ? h(
-              "button",
-              { className: "rb-pill rb-pill--on", onClick: function () { setTag(""); } },
-              "#" + tag + " ✕"
+              "div",
+              { className: "rb-pills" },
+              tags.slice(0, tag ? 40 : 18).map(function (pair) {
+                return h(
+                  "button",
+                  {
+                    key: pair[0],
+                    className: "rb-pill" + (tag === pair[0] ? " rb-pill--on" : ""),
+                    onClick: function () { setTag(tag === pair[0] ? "" : pair[0]); },
+                  },
+                  "#" + pair[0],
+                  h("span", { className: "rb-pill-n" }, pair[1])
+                );
+              })
             )
-          : null,
-        tags.slice(0, tag ? 40 : 18).map(function (pair) {
-          return h(
-            "button",
-            {
-              key: pair[0],
-              className: "rb-pill" + (tag === pair[0] ? " rb-pill--on" : ""),
-              onClick: function () { setTag(tag === pair[0] ? "" : pair[0]); },
-            },
-            "#" + pair[0],
-            h("span", { className: "rb-pill-n" }, pair[1])
-          );
-        })
+          : null
       ),
       h(
         "div",
@@ -607,31 +605,94 @@
       )
     );
 
+    var fm = (cur && cur.frontmatter) || {};
+    var kind = fm.claim_id ? "claim" : fm.note_id ? "note" : "";
+    var leadKey = kind === "claim" ? "verdict" : "question";
+    var leadText = kind ? fm[leadKey] || "" : "";
+    var restPairs = (REST_FIELDS[kind] || [])
+      .filter(function (k) { return fm[k]; })
+      .map(function (k) { return [k, fm[k]]; });
+    var backlinks = (cur && cur.edges && cur.edges.in) || [];
+
     var body = !cur
-      ? h("div", { className: "rb-empty" }, loading ? "Loading…" : "Select a document.")      : mode === "edit"
+      ? h("div", { className: "rb-empty" }, loading ? "Loading…" : "Select a document.")
+      : mode === "edit"
       ? h("textarea", {
           className: "rb-editor",
           value: draft,
           spellCheck: false,
           onChange: function (e) { setDraft(e.target.value); },
         })
-      : h("div", {
-          className: "rb-doc",
-          onClick: onContentClick,
-          // Safe by construction: `html` is produced server-side by
-          // ~/projects/theseus-ops/tools/md_render.py, which html.escape()s the source
-          // before emitting any tag, so no author-supplied markup executes.
-          // Same renderer the standalone viewer serves.
-          dangerouslySetInnerHTML: { __html: cur.html },
-        });
+      : h(
+          "div",
+          { className: "rb-docwrap" },
+          leadText
+            ? h(
+                "div",
+                { className: "rb-lead" },
+                h("span", { className: "rb-k" }, leadKey),
+                leadText
+              )
+            : null,
+          h("div", {
+            className: "rb-doc",
+            onClick: onContentClick,
+            // Safe by construction: `html` is produced server-side by
+            // ~/projects/theseus-ops/tools/md_render.py, which html.escape()s the source
+            // before emitting any tag, so no author-supplied markup executes.
+            // Same renderer the standalone viewer serves.
+            dangerouslySetInnerHTML: { __html: cur.html },
+          }),
+          backlinks.length
+            ? h(
+                "div",
+                { className: "rb-backlinks" },
+                h("span", { className: "rb-k" }, "linked from"),
+                backlinks.map(function (it, i) {
+                  return h(
+                    "button",
+                    {
+                      key: i,
+                      className: "rb-pill rb-pill--tiny",
+                      title: it.path,
+                      onClick: function () { openDoc(it.path); },
+                    },
+                    (it.label ? it.label + " · " : "") + (it.title || it.source)
+                  );
+                })
+              )
+            : null
+        );
 
     var meta = cur
       ? h(
           "div",
           { className: "rb-meta" },
-          h("code", { className: "rb-path" }, shortPath(cur.path)),
+          fm.status
+            ? h("span", { className: "rb-status rb-status--" + fm.status }, fm.status)
+            : null,
           h("span", null, fmtDate(cur.mtime)),
           h("span", null, fmtBytes(cur.bytes)),
+          h("code", { className: "rb-path" }, shortPath(cur.path)),
+          restPairs.length
+            ? h(
+                "details",
+                { className: "rb-fields" },
+                h("summary", null, "fields"),
+                h(
+                  "div",
+                  { className: "rb-props" },
+                  restPairs.map(function (pair) {
+                    return h(
+                      "div",
+                      { key: pair[0], className: "rb-prop" },
+                      h("span", { className: "rb-k" }, pair[0]),
+                      h("span", { className: "rb-v" }, pair[1])
+                    );
+                  })
+                )
+              )
+            : null,
           (cur.tags || []).map(function (t) {
             return h(
               "button",
@@ -646,17 +707,6 @@
         )
       : null;
 
-    var propsStrip = cur ? h(PropStrip, { fm: cur.frontmatter }) : null;
-    var edgesBar =
-      cur && cur.edges && ((cur.edges.in || []).length || (cur.edges.out || []).length)
-        ? h(
-            "div",
-            { className: "rb-edges" },
-            h(EdgeRow, { label: "links here", items: cur.edges.in || [], onOpen: openDoc }),
-            h(EdgeRow, { label: "links out", items: cur.edges.out || [], onOpen: openDoc })
-          )
-        : null;
-
     return h(
       "div",
       { className: "rb-root" },
@@ -666,8 +716,6 @@
         { className: "rb-main" },
         toolbar,
         meta,
-        propsStrip,
-        edgesBar,
         err ? h("div", { className: "rb-error" }, err) : null,
         h(
           "div",

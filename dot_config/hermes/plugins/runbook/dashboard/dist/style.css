@@ -42,9 +42,88 @@
   display: flex;
   flex: 0 0 auto;
   gap: 8px;
-  padding: 12px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--rb-border, #2a2d35);
 }
+
+/* Corpus tabs. These are the only navigation in the tab, so they get names and
+   counts and sit above everything else; a wrapped 18-pill tag cloud does not
+   belong in that position. */
+.rb-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 8px 8px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--rb-border, #2a2d35);
+}
+
+.rb-tabs::-webkit-scrollbar { display: none; }
+
+.rb-tab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 6px 9px 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--rb-muted, #8b949e);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rb-tab:hover { color: var(--rb-fg, #c9d1d9); }
+
+.rb-tab--on {
+  color: var(--rb-fg, #c9d1d9);
+  border-bottom-color: var(--rb-accent, #4c8dff);
+  font-weight: 600;
+}
+
+.rb-tab-n {
+  font-size: 10px;
+  opacity: 0.55;
+  font-variant-numeric: tabular-nums;
+}
+
+.rb-tagrow {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 0;
+  border-bottom: 1px solid var(--rb-border, #2a2d35);
+}
+
+.rb-tagtoggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  margin: 6px 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px dashed var(--rb-border, #2a2d35);
+  background: transparent;
+  color: var(--rb-muted, #8b949e);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.rb-tagtoggle:hover { color: var(--rb-fg, #c9d1d9); }
+
+.rb-tagtoggle--on {
+  border-style: solid;
+  border-color: var(--rb-accent, #4c8dff);
+  color: var(--rb-accent, #4c8dff);
+}
+
+.rb-tagrow .rb-pills { border-bottom: 0; }
 
 .rb-search {
   flex: 1 1 auto;
@@ -160,8 +239,13 @@
   font-size: 13px;
   font-weight: 600;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Two lines minimum: every note title here is a full sentence, and a single
+     clamped line turns four distinct notes into "A rule that everything…". */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  line-height: 1.35;
 }
 
 .rb-item-meta {
@@ -196,9 +280,13 @@
 .rb-title {
   font-size: 15px;
   font-weight: 650;
+  /* Note titles are full sentences; a one-line clamp hides the claim they make. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  min-width: 0;
 }
 
 .rb-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
@@ -242,82 +330,166 @@
   opacity: 0.9;
 }
 
-/* Property strip and edge rows. Both exist because md_render drops YAML and
-   flattens [[links]]: without them a claim opens with no instrument and a note
-   with no question, and the graph is invisible from inside a document. */
-.rb-props {
+/* Metadata, fields and edges: three small bands replaced by one compact stack.
+   The old layout spent 294px of a 900px viewport on chrome before the first
+   word of the document. */
+.rb-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
-  padding: 10px 18px;
-  font-size: 12px;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 18px;
+  font-size: 11px;
+  opacity: 0.75;
   border-bottom: 1px solid var(--rb-border, #2a2d35);
-  background: var(--rb-wash, rgba(255, 255, 255, 0.02));
+}
+
+.rb-path {
+  font-family: var(--rb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  opacity: 0.9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 48ch;
+}
+
+.rb-status {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  text-transform: lowercase;
+  opacity: 1;
+}
+
+.rb-status--settled { color: #56d364; }
+.rb-status--verified { color: #56d364; }
+.rb-status--growing { color: #e3b341; }
+.rb-status--seed { color: #8b949e; }
+.rb-status--refuted { color: #f85149; text-decoration: line-through; }
+.rb-status--open { color: #79c0ff; }
+
+.rb-fields { position: relative; }
+
+.rb-fields > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px dashed var(--rb-border, #2a2d35);
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.rb-fields > summary::-webkit-details-marker { display: none; }
+
+.rb-fields[open] > summary {
+  border-style: solid;
+  border-color: var(--rb-accent, #4c8dff);
+}
+
+.rb-props {
+  position: absolute;
+  z-index: 5;
+  top: 22px;
+  left: 0;
+  width: min(560px, 78vw);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--rb-border, #2a2d35);
+  background: var(--rb-panel, #161b22);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  font-size: 11px;
+  opacity: 1;
 }
 
 .rb-prop {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-  max-width: 100%;
-}
-
-.rb-prop--wide {
-  flex: 1 1 100%;
 }
 
 .rb-k {
+  flex: 0 0 74px;
   font-family: var(--rb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 9px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--rb-muted, #8b949e);
-  flex: 0 0 auto;
 }
 
 .rb-v {
   color: var(--rb-fg, #c9d1d9);
-  line-height: 1.4;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
-.rb-props--note .rb-v {
-  font-style: italic;
+/* Wikilinks render where the author wrote them, not in a repeated chip band. */
+.rb-doc a.wiki-link {
+  color: var(--rb-accent, #4c8dff);
+  text-decoration: none;
+  border-bottom: 1px dotted currentColor;
 }
 
-.rb-edges {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 18px 10px;
-  border-bottom: 1px solid var(--rb-border, #2a2d35);
+.rb-doc a.wiki-link:hover { background: rgba(76, 141, 255, 0.12); }
+
+.rb-doc .wiki-link--missing {
+  opacity: 0.6;
+  border-bottom: 1px dashed currentColor;
+  cursor: help;
 }
 
-.rb-edge {
+.rb-backlinks {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  margin: 4px 18px 26px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--rb-border, #2a2d35);
+  font-size: 12px;
+  opacity: 0.9;
 }
 
-.rb-edge-k {
-  font-family: var(--rb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 9px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--rb-muted, #8b949e);
-  flex: 0 0 82px;
-}
+.rb-backlinks .rb-k { flex: 0 0 auto; }
+
+.rb-backlinks .rb-pill { font-size: 11px; }
 
 .rb-pill--ghost {
   opacity: 0.55;
   border-style: dashed;
 }
 
-.rb-sort--on {
-  border-color: #1f6feb;
-  color: #79c0ff;
+/* The question (note) or verdict (claim) opens the document: it is the reason
+   the note exists, and it was previously buried in a metadata band. */
+.rb-docwrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rb-lead {
+  margin: 14px 18px 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--rb-accent, #4c8dff);
+  background: var(--rb-wash, rgba(255, 255, 255, 0.03));
+  border-radius: 0 8px 8px 0;
+  font-size: 13px;
+  font-style: italic;
+  line-height: 1.5;
+  color: var(--rb-fg, #c9d1d9);
+}
+
+.rb-lead .rb-k {
+  display: block;
+  flex: none;
+  margin-bottom: 3px;
 }
 
 .rb-error {
@@ -536,35 +708,19 @@
   .rb-toolbar { padding: 10px 12px; gap: 8px; }
   .rb-title { font-size: 14px; }
   .rb-meta { padding: 8px 12px; gap: 8px; }
-  .rb-props { padding: 8px 12px; gap: 3px 10px; font-size: 10px; }
-  .rb-props .rb-v {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: calc(100vw - 132px);
+  .rb-tabs { padding: 6px 4px 0; }
+  .rb-tab { font-size: 11px; padding: 6px 7px; }
+  .rb-meta { padding: 6px 12px; gap: 8px; }
+  .rb-path { max-width: 100%; }
+  .rb-props {
+    position: static;
+    width: auto;
+    margin-top: 6px;
+    flex: 1 1 100%;
+    box-shadow: none;
   }
-  .rb-prop--wide .rb-v {
-    display: -webkit-box;
-    white-space: normal;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    max-width: 100%;
-  }
-  /* One scrolling strip instead of two wrapped blocks: on a 736px screen the
-     wrapped rows cost 147px before the body starts. */
-  .rb-edges {
-    padding: 6px 12px;
-    flex-direction: row;
-    align-items: center;
-    gap: 10px;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-  }
-  .rb-edges::-webkit-scrollbar { display: none; }
-  .rb-edge { flex-wrap: nowrap; gap: 4px; flex: 0 0 auto; }
-  .rb-edge-k { flex: 0 0 auto; }
+  .rb-lead { margin: 10px 12px 0; font-size: 12px; padding: 9px 12px; }
+  .rb-backlinks { margin: 4px 12px 20px; }
   .rb-doc { padding: 14px 14px 56px; max-width: 100%; }
   .rb-doc table { min-width: 420px; }
   .rb-error { margin: 10px 12px 0; }

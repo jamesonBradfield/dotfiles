@@ -151,6 +151,38 @@ def _edges_for(stem: str) -> dict[str, list]:
         return {"out": [], "in": []}
 
 
+def _stems(ttl: float = 15.0) -> dict[str, dict]:
+    """stem -> row for the whole index, cached: collect() reads every file."""
+    now = time.time()
+    cached = _EDGE_CACHE.get("stems")
+    if cached is not None and now - _EDGE_CACHE.get("t", 0.0) < ttl:
+        return cached
+    try:
+        rows = rv.collect()
+    except Exception:
+        return {}
+    stems = {Path(r["path"]).stem: r for r in rows}
+    _EDGE_CACHE["stems"] = stems
+    return stems
+
+
+def _resolver():
+    """resolve(target) -> absolute path or None, for md_render's wikilinks.
+
+    Namespaced ids ([[claims:x]]) are cross-corpus: the index cannot resolve them,
+    so they stay visible as plain text rather than a link to a missing file.
+    """
+
+    def resolve(target: str) -> str:
+        ns, _, slug = target.partition(":")
+        if slug and ns in ("claims", "docs"):
+            target = slug.strip()
+        row = _stems().get(target[:-3] if target.endswith(".md") else target)
+        return row["path"] if row else ""
+
+    return resolve
+
+
 @router.get("/docs")
 def list_docs() -> dict[str, Any]:
     """Every indexed document, newest first, plus tag and source facets."""
@@ -179,7 +211,7 @@ def get_doc(p: str = Query(..., description="Absolute path, or a bare filename a
         "bytes": st.st_size,
         "mtime": st.st_mtime,
         "markdown": text,
-        "html": md_render.render(text),
+        "html": md_render.render(text, resolve=_resolver()),
         "annotations": rv._annot_state(str(path)),
         "chat_models": list(rv.CHAT_DOC_CHARS),
     }
