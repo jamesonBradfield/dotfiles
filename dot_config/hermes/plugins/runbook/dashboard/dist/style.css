@@ -1,0 +1,653 @@
+/* Hermes Runbook dashboard tab.
+   Colours come from the host's tokens with neutral fallbacks, so the tab
+   follows light/dark mode instead of pinning its own palette. */
+
+.rb-root {
+  /* Colour tokens. The dashboard's model is `--foreground` = a composite
+     (color-mix of --foreground-base at --foreground-alpha), and the shipped
+     themes set --foreground-alpha: 0 while painting body text with
+     --midground. Reading --foreground directly therefore inherits
+     *transparent* text: layout and borders paint, nothing is legible.
+     It also defines no --border/--card/--input/--primary/--muted/--accent/
+     --ring at all. So resolve from --midground and derive the rest here,
+     scoped to the tab, instead of depending on host tokens. */
+  --rb-fg: var(--midground, #e6e6e6);
+  --rb-muted: color-mix(in srgb, var(--rb-fg) 62%, transparent);
+  --rb-border: color-mix(in srgb, var(--rb-fg) 20%, transparent);
+  --rb-surface: color-mix(in srgb, var(--rb-fg) 7%, transparent);
+  --rb-input: color-mix(in srgb, #000 28%, transparent);
+  --rb-wash: color-mix(in srgb, var(--rb-fg) 12%, transparent);
+  --rb-accent: var(--midground, #4c8dff);
+  --rb-accent-fg: var(--background, #08111f);
+  --rb-ring: color-mix(in srgb, var(--midground, #4c8dff) 65%, transparent);
+  --rb-mono: var(--rb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  gap: 0;
+  color: var(--rb-fg, #e6e6e6);
+}
+
+.rb-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--rb-border, #2a2d35);
+  background: var(--rb-surface, rgba(255, 255, 255, 0.02));
+}
+
+.rb-controls {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--rb-border, #2a2d35);
+}
+
+.rb-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--rb-border, #2a2d35);
+  background: var(--rb-input, rgba(0, 0, 0, 0.2));
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+
+.rb-search:focus,
+.rb-sort:focus,
+.rb-editor:focus {
+  outline: 2px solid var(--rb-ring, #4c8dff);
+  outline-offset: -1px;
+}
+
+.rb-search::placeholder,
+.rb-editor::placeholder {
+  color: var(--rb-muted);
+}
+
+.rb-sort {
+  padding: 7px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--rb-border, #2a2d35);
+  background: var(--rb-input, rgba(0, 0, 0, 0.2));
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+
+.rb-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 10px 12px;
+  /* flex-shrink:0 — as a flex child this row was being squeezed by the doc
+     list and clipped mid-glyph; the list is the child that should scroll. */
+  flex: 0 0 auto;
+  max-height: 40vh;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--rb-border, #2a2d35);
+}
+
+.rb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--rb-border, #2a2d35);
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  opacity: 0.85;
+}
+
+.rb-pill:hover { opacity: 1; }
+
+.rb-pill--on {
+  background: var(--rb-accent, #4c8dff);
+  border-color: var(--rb-accent, #4c8dff);
+  color: var(--rb-accent-fg, #08111f);
+  opacity: 1;
+}
+
+.rb-pill--tiny { font-size: 10px; padding: 2px 7px; }
+
+.rb-pill-n { opacity: 0.6; font-variant-numeric: tabular-nums; }
+
+.rb-count {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  font-size: 11px;
+  opacity: 0.6;
+  border-bottom: 1px solid var(--rb-border, #2a2d35);
+}
+
+.rb-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.rb-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.rb-item:hover { background: var(--rb-wash, rgba(255, 255, 255, 0.06)); }
+
+.rb-item--active {
+  background: var(--rb-wash, rgba(76, 141, 255, 0.16));
+  border-color: var(--rb-accent, #4c8dff);
+}
+
+.rb-item-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rb-item-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 10.5px;
+  opacity: 0.6;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.rb-src { text-transform: uppercase; letter-spacing: 0.04em; }
+
+.rb-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.rb-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--rb-border, #2a2d35);
+}
+
+.rb-title {
+  font-size: 15px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rb-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+.rb-status { font-size: 11px; opacity: 0.6; }
+
+.rb-btn {
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--rb-border, #2a2d35);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rb-btn:hover { background: var(--rb-wash, rgba(255, 255, 255, 0.06)); }
+
+.rb-btn--primary {
+  background: var(--rb-accent, #4c8dff);
+  border-color: var(--rb-accent, #4c8dff);
+  color: var(--rb-accent-fg, #08111f);
+  font-weight: 600;
+}
+
+.rb-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+  font-size: 11px;
+  opacity: 0.7;
+  border-bottom: 1px solid var(--rb-border, #2a2d35);
+}
+
+.rb-path {
+  font-family: var(--rb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  opacity: 0.9;
+}
+
+/* Property strip and edge rows. Both exist because md_render drops YAML and
+   flattens [[links]]: without them a claim opens with no instrument and a note
+   with no question, and the graph is invisible from inside a document. */
+.rb-props {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 10px 18px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--rb-border, #2a2d35);
+  background: var(--rb-wash, rgba(255, 255, 255, 0.02));
+}
+
+.rb-prop {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.rb-prop--wide {
+  flex: 1 1 100%;
+}
+
+.rb-k {
+  font-family: var(--rb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--rb-muted, #8b949e);
+  flex: 0 0 auto;
+}
+
+.rb-v {
+  color: var(--rb-fg, #c9d1d9);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.rb-props--note .rb-v {
+  font-style: italic;
+}
+
+.rb-edges {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 18px 10px;
+  border-bottom: 1px solid var(--rb-border, #2a2d35);
+}
+
+.rb-edge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rb-edge-k {
+  font-family: var(--rb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--rb-muted, #8b949e);
+  flex: 0 0 82px;
+}
+
+.rb-pill--ghost {
+  opacity: 0.55;
+  border-style: dashed;
+}
+
+.rb-sort--on {
+  border-color: #1f6feb;
+  color: #79c0ff;
+}
+
+.rb-error {
+  margin: 12px 18px 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid #b4402f;
+  background: rgba(180, 64, 47, 0.14);
+  font-size: 12px;
+}
+
+.rb-empty {
+  padding: 26px 18px;
+  font-size: 13px;
+  opacity: 0.6;
+}
+
+.rb-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 16px 18px;
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  font-family: var(--rb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  line-height: 1.65;
+  tab-size: 2;
+}
+
+/* Rendered markdown */
+.rb-doc {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px 60px;
+  font-size: 14px;
+  line-height: 1.68;
+  max-width: 96ch;
+}
+
+.rb-doc h1, .rb-doc h2, .rb-doc h3, .rb-doc h4 {
+  margin: 1.5em 0 0.5em;
+  line-height: 1.25;
+}
+.rb-doc h1 { font-size: 1.6em; margin-top: 0.2em; }
+.rb-doc h2 { font-size: 1.3em; }
+.rb-doc h3 { font-size: 1.1em; }
+
+.rb-doc p { margin: 0.7em 0; }
+
+/* In this theme `--rb-accent` is the same peach as body text, so links carry
+   their own affordance instead of relying on hue. */
+.rb-doc a {
+  color: var(--rb-accent, #6ea8ff);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+}
+
+/* Inline/fenced code: the body text colour is `--rb-fg`; a light wash behind it
+   (`--rb-surface`) leaves peach-on-peach at ~2:1. Code chips stay legible when
+   their ground is the page background darkened back toward neutral. */
+.rb-doc code {
+  font-family: var(--rb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: var(--rb-fg, #e6e6e6);
+  background: color-mix(in srgb, var(--background, #041c1c) 78%, transparent);
+  border: 1px solid var(--rb-border, #2a2d35);
+}
+
+.rb-doc pre {
+  overflow-x: auto;
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--rb-border, #2a2d35);
+  color: var(--rb-fg, #e6e6e6);
+  background: color-mix(in srgb, var(--background, #041c1c) 85%, transparent);
+}
+
+.rb-doc pre code { padding: 0; background: transparent; border: 0; }
+
+/* Tables: md_render wraps every table in .table-wrap; without these rules a wide
+   table blows past the 96ch column and the whole page scrolls sideways. */
+.rb-doc .table-wrap {
+  margin: 14px 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--rb-border, #2a2d35);
+  border-radius: 8px;
+}
+
+.rb-doc table {
+  width: 100%;
+  min-width: 520px;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.rb-doc th, .rb-doc td {
+  border: 1px solid var(--rb-border, #2a2d35);
+  padding: 7px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.rb-doc th {
+  background: var(--rb-surface, rgba(255, 255, 255, 0.06));
+  font-weight: 600;
+}
+
+.rb-doc blockquote {
+  margin: 12px 0;
+  padding: 4px 14px;
+  border-left: 3px solid var(--rb-accent, #6ea8ff);
+  background: var(--rb-surface, rgba(255, 255, 255, 0.05));
+  border-radius: 0 8px 8px 0;
+}
+
+.rb-doc blockquote p { margin: 4px 0; }
+
+/* Mermaid diagrams: styled source box first (works offline, matches the
+   standalone viewer), replaced by the SVG once mermaid.run() succeeds. */
+.rb-doc pre.mermaid {
+  padding: 12px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+  box-sizing: border-box;
+  background: var(--rb-surface, rgba(255, 255, 255, 0.05));
+  border: 1px solid var(--rb-border, #2a2d35);
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.rb-doc pre.mermaid svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.rb-doc pre.mermaid::after {
+  content: "";
+}
+
+.rb-doc hr { border: 0; border-top: 1px solid var(--rb-border, #2a2d35); margin: 22px 0; }
+
+.rb-doc blockquote {
+  margin: 1em 0;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--rb-border, #2a2d35);
+  opacity: 0.85;
+}
+
+.rb-doc hr { border: 0; border-top: 1px solid var(--rb-border, #2a2d35); margin: 1.6em 0; }
+
+.rb-doc ul, .rb-doc ol { padding-left: 1.5em; margin: 0.7em 0; }
+/* The host SPA is Tailwind-preflighted: `ol,ul,menu{list-style:none}`. Setting
+   padding alone leaves the markers gone, so a wrapped list reads as indented
+   paragraphs. Restore markers inside the doc body only. */
+.rb-doc ul { list-style: disc outside; }
+.rb-doc ol { list-style: decimal outside; }
+.rb-doc ul ul { list-style: circle outside; }
+.rb-doc ul ul ul { list-style: square outside; }
+.rb-doc li { margin: 0.3em 0; }
+.rb-doc li > p { margin: 0.2em 0; }
+.rb-doc li::marker { color: var(--rb-muted); }
+
+/* Phone / narrow tablet. The sidebar is capped in vh, so it must not be allowed
+   to spend that budget on controls: at 414px the wrapped tag pills alone took
+   ~105px of a 183px cap, leaving the document list 12px tall — a visible sliver
+   with no documents in it. Pills scroll horizontally instead of wrapping, and the
+   list gets its own bounded scroll area so it can never be squeezed out. */
+@media (max-width: 900px) {
+  .rb-root {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    height: auto;
+  }
+
+  .rb-sidebar {
+    max-height: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--rb-border, #2a2d35);
+  }
+
+  .rb-controls { padding: 10px 12px; }
+
+  .rb-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-height: none;
+    padding: 8px 12px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .rb-pills::-webkit-scrollbar { display: none; }
+  .rb-pill { flex: 0 0 auto; }
+
+  /* Bounded list: 34vh keeps the selected document within one short scroll. */
+  .rb-list {
+    flex: 0 0 auto;
+    max-height: 34vh;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .rb-main { min-height: 0; }
+  .rb-toolbar { padding: 10px 12px; gap: 8px; }
+  .rb-title { font-size: 14px; }
+  .rb-meta { padding: 8px 12px; gap: 8px; }
+  .rb-props { padding: 8px 12px; gap: 3px 10px; font-size: 10px; }
+  .rb-props .rb-v {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: calc(100vw - 132px);
+  }
+  .rb-prop--wide .rb-v {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-width: 100%;
+  }
+  /* One scrolling strip instead of two wrapped blocks: on a 736px screen the
+     wrapped rows cost 147px before the body starts. */
+  .rb-edges {
+    padding: 6px 12px;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .rb-edges::-webkit-scrollbar { display: none; }
+  .rb-edge { flex-wrap: nowrap; gap: 4px; flex: 0 0 auto; }
+  .rb-edge-k { flex: 0 0 auto; }
+  .rb-doc { padding: 14px 14px 56px; max-width: 100%; }
+  .rb-doc table { min-width: 420px; }
+  .rb-error { margin: 10px 12px 0; }
+}
+
+/* Desktop: every ancestor between the tab and <main> is an auto-height block,
+   so `.rb-root { height: 100% }` resolves against auto and the tab grows to its
+   full content height (216 documents => ~12,700px). The nav column then scrolls
+   away with the page. Pin it to the scrolling pane instead; the list keeps its
+   own scroll. */
+@media (min-width: 901px) {
+  .rb-sidebar {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    max-height: calc(100dvh - 40px);
+  }
+}
+
+/* ---- stage: document + Copilot side by side ---------------------------- */
+.rb-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.rb-stage > .rb-doc,
+.rb-stage > .rb-editor,
+.rb-stage > .rb-empty { flex: 1; min-width: 0; }
+
+.rb-btn--on { border-color: #1f6feb; color: #79c0ff; background: rgba(31, 111, 235, 0.12); }
+
+.rb-copilot {
+  width: 380px;
+  max-width: 45%;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--rb-border, #2a2d35);
+  min-height: 0;
+}
+.rb-copilot-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rb-border, #2a2d35);
+  font-size: 12px;
+}
+.rb-copilot-hd select {
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--rb-border, #2a2d35);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 4px;
+  max-width: 180px;
+}
+.rb-copilot-spacer { flex: 1; }
+.rb-copilot-log { flex: 1; overflow: auto; padding: 10px 12px; font-size: 12.5px; line-height: 1.5; }
+.rb-msg { margin-bottom: 10px; white-space: pre-wrap; }
+.rb-msg--user { color: #79c0ff; }
+.rb-msg--user::before { content: "you  "; opacity: 0.5; font-size: 10px; letter-spacing: 0.06em; }
+.rb-msg--assistant { opacity: 0.92; }
+.rb-copilot-in {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--rb-border, #2a2d35);
+}
+.rb-copilot-in textarea {
+  flex: 1;
+  resize: vertical;
+  font: inherit;
+  font-size: 12.5px;
+  color: inherit;
+  background: rgba(128, 128, 128, 0.08);
+  border: 1px solid var(--rb-border, #2a2d35);
+  border-radius: 7px;
+  padding: 6px 8px;
+}
+
+@media (max-width: 900px) {
+  .rb-copilot { width: 100%; max-width: 100%; border-left: 0; border-top: 1px solid var(--rb-border, #2a2d35); }
+  .rb-stage { flex-direction: column; }
+}
