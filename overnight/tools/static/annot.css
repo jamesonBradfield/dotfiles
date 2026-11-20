@@ -1,0 +1,249 @@
+/* annot.css — shared styles for the text-note layer (annot.js).
+ *
+ * Used by the standalone runbook viewer and the Hermes dashboard plugin. Colours
+ * come from the host's system palette (Canvas/CanvasText) so the panel works in
+ * both the viewer's light theme and the dashboard's dark one.
+ *
+ * Paint uses the CSS Custom Highlight API (::highlight), so the document DOM is
+ * never modified: no <mark> wrappers, no offsets to repair after a re-render.
+ */
+
+/* Both hosts are dark (viewer's doc chrome, dashboard's shell), so these follow
+ * the host rather than the OS: a light-mode panel floating on a dark page reads
+ * as broken. color-scheme:dark also keeps form controls dark. */
+.anno-tray, .anno-panel, .anno-drawer, .anno-toast {
+  --anno-line: rgba(128, 128, 128, 0.45);
+  --anno-bg: rgba(22, 24, 29, 0.97);
+  --anno-fg: #e6e8ec;
+  color-scheme: dark;
+}
+
+/* Highlights. These four names must match COLORS in annot.js. */
+::highlight(anno-yellow) { background-color: rgba(255, 224, 102, 0.42); }
+::highlight(anno-green)  { background-color: rgba(140, 233, 154, 0.40); }
+::highlight(anno-blue)   { background-color: rgba(142, 203, 255, 0.42); }
+::highlight(anno-pink)   { background-color: rgba(255, 168, 197, 0.42); }
+
+/* ---------------------------------------------------------------- buttons */
+
+.anno-btn {
+  font: 12px/1.4 system-ui, -apple-system, sans-serif;
+  color: var(--anno-fg);
+  background: rgba(128, 128, 128, 0.14);
+  border: 1px solid var(--anno-line);
+  border-radius: 7px;
+  padding: 6px 10px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.anno-btn:hover { border-color: rgba(230, 160, 0, 0.9); }
+.anno-btn.on { border-color: rgba(230, 160, 0, 0.9); background: rgba(230, 160, 0, 0.18); }
+
+/* ------------------------------------------------------------------- tray */
+
+/* Bottom-left: the notes drawer slides in from the right and would cover a
+ * right-hand tray, including its own close button. */
+.anno-tray {
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  z-index: 40;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  background: var(--anno-bg);
+  border: 1px solid var(--anno-line);
+  border-radius: 10px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------------------------------------------------------------- popover */
+
+.anno-panel {
+  position: fixed;
+  z-index: 60;
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  padding: 10px;
+  box-sizing: border-box;
+  background: var(--anno-bg);
+  color: var(--anno-fg);
+  border: 1px solid var(--anno-line);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  font: 13px/1.45 system-ui, -apple-system, sans-serif;
+}
+
+.anno-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.anno-quote {
+  font-style: italic;
+  opacity: 0.8;
+  margin-bottom: 8px;
+  max-height: 4.4em;
+  overflow: hidden;
+}
+
+.anno-swatches { display: flex; gap: 8px; margin-bottom: 8px; }
+
+.anno-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  padding: 0;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.anno-panel textarea,
+.anno-panel input {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  background: rgba(128, 128, 128, 0.12);
+  border: 1px solid var(--anno-line);
+  border-radius: 7px;
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+.anno-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+
+.anno-actions button {
+  font: 12px system-ui, sans-serif;
+  padding: 5px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--anno-line);
+  background: rgba(128, 128, 128, 0.14);
+  color: inherit;
+  cursor: pointer;
+}
+
+.anno-actions .anno-save { border-color: rgba(230, 160, 0, 0.9); font-weight: 600; }
+.anno-actions .anno-del { color: #e5534b; }
+
+/* ----------------------------------------------------------------- drawer */
+
+.anno-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 50;
+  background: var(--anno-bg);
+  color: var(--anno-fg);
+  border-left: 1px solid var(--anno-line);
+  transition: width 0.18s ease;
+  font: 13px/1.45 system-ui, -apple-system, sans-serif;
+}
+
+.anno-drawer.open {
+  width: 320px;
+  max-width: 92vw;
+  padding: 12px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: auto;
+}
+
+.anno-drawer-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.anno-empty { opacity: 0.65; font-size: 12px; }
+
+.anno-row {
+  border-bottom: 1px solid rgba(128, 128, 128, 0.22);
+  padding: 8px 0;
+}
+
+.anno-row-hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  opacity: 0.75;
+  margin-bottom: 2px;
+}
+
+.anno-kind { text-transform: uppercase; letter-spacing: 0.04em; }
+.anno-when { margin-left: auto; }
+
+.anno-chip {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.anno-chip.anno-yellow { background: #ffe066; }
+.anno-chip.anno-green  { background: #8ce99a; }
+.anno-chip.anno-blue   { background: #8ecbff; }
+.anno-chip.anno-pink   { background: #ffa8c5; }
+
+.anno-row .anno-quote {
+  font-size: 12px;
+  margin: 2px 0;
+  white-space: normal;
+}
+
+.anno-note { font-size: 13px; white-space: pre-wrap; margin: 2px 0 4px; }
+
+.anno-stale {
+  display: inline-block;
+  font-size: 11px;
+  color: #f0a020;
+  border: 1px solid rgba(240, 160, 32, 0.4);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.anno-acts { display: flex; gap: 6px; margin-top: 4px; }
+
+.anno-mini {
+  font: 11px system-ui, sans-serif;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--anno-line);
+  background: rgba(128, 128, 128, 0.12);
+  color: inherit;
+  cursor: pointer;
+}
+
+.anno-mini--del:hover { border-color: #f85149; color: #f85149; }
+
+/* ------------------------------------------------------------------ toast */
+
+.anno-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 76px;
+  transform: translateX(-50%);
+  z-index: 70;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--anno-bg);
+  color: var(--anno-fg);
+  border: 1px solid var(--anno-line);
+  font: 12px system-ui, sans-serif;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  opacity: 1;
+  transition: opacity 0.25s ease;
+}
+
+.anno-toast.out { opacity: 0; pointer-events: none; }

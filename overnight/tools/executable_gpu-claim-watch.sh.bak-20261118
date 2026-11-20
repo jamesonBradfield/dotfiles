@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# gpu-claim-watch — enforces the GPU claim on resident services and on host memory.
+#
+# While a claim is held:
+#   - a stub answers every request on the model-lane ports with HTTP 503 and a JSON
+#     error naming the claim, so anything that tries to load a model gets a refusal
+#     instead of a hang and instead of 12 GB of weights;
+#   - llama-swap gets /unload, then the unit is stopped (its preload stanza otherwise
+#     grabs Vulkan0 on every restart); comfyui likewise; the honcho deriver is stopped;
+#   - once a minute, any other user service holding more than MONO_MAX in RAM is
+#     stopped, so a fresh monopolizer cannot evict the job that owns the claim. The
+#     claim owner's own unit is exempt.
+# When the claim clears the stub is killed and nothing is restarted automatically: the
+# services are yours to start, so a finished measurement never silently reloads a model.
+#
+# Reads the same lock as overnight/tools/gpu-claim. Logs transitions only.
+
+set -uo pipefail
+
+SYSFS=${DFL_SYSFS_ROOT:-/sys}
+RUNDIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+LOCK=${DFL_CLAIM_FILE:-${GPU_CLAIM_FILE:-$RUNDIR/gpu-busy.claim}}
+CLAIM=/home/jamesontb/overnight/tools/gpu-claim
+COMPOSE_DIR=/home/jamesontb/honcho-server
+INTERVAL=${INTERVAL:-10}
+MONO_MAX=${MONO_MAX:-3221225472}          # 3 GiB
+STUB_PORTS=${STUB_PORTS:-8080 5829}
+EXEMPT_FILE="${LOCK}.exempt"
+STUB_PID=''
+tick=0
+
+log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
+
+stub_start() {
+  [ -n "$STUB_PID" ] && return 0
+  command -v python3 >/dev/null 2>&1 || { log "no python3, stub disabled"; return 0; }
+  local note ports="$STUB_PORTS"
+  note=$("$CLAIM" status 2>&1 | head -1)
+  STUB_PORT_LIST="$ports" STUB_NOTE="$note" python3 - <<'PY' >/dev/null 2>&1 &
+import json, os, sys, threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+note = os.environ.get("STUB_NOTE", "held")
+body = json.dumps({"error": {"message": "GPU claimed (%s) — refusing to load a model"
+                             % note, "type": "gpu_claimed", "code": 503}}).encode()
+class H(BaseHTTPRequestHandler):
+    def _r(self):
+        self.send_response(503)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    do_GET = do_POST = do_PUT = _r
+    def log_message(self, *a): pass
+def serve(port):
+    try:
+        HTTPServer(("127.0.0.1", port), H).serve_forever()
+    except OSError:
+        pass
+for p in [int(x) for x in os.environ.get("STUB_PORT_LIST", "8080").split()]:
+    threading.Thread(target=serve, args=(p,), daemon=True).start()
+threading.Event().wait()
+PY
+  STUB_PID=$!
+  log "claim stub listening on $ports (pid $STUB_PID)"
+}
+
+stub_stop() {
+  [ -n "$STUB_PID" ] || return 0
+  kill "$STUB_PID" 2>/dev/null && log "claim stub stopped"
+  STUB_PID=''
+}
+
+cleanup() { stub_stop; }
+trap cleanup EXIT
+
+owner_unit() {
+  local pid
+  pid=$(sed -n 's/.*pid=\([0-9]*\).*/\1/p' <<<"$("$CLAIM" status 2>&1 | head -1)")
+  [ -n "${pid:-}" ] || return 0
+  # Last service component of the cgroup path — the first one is user@1000.service,
+  # which would exempt nothing and let the guard kill the claim owner's own work.
+  tr '/' '\n' < "/proc/$pid/cgroup" 2>/dev/null | grep -oE '[^/]+\.service' | tail -1 || true
+}
+
+memory_guard() {
+  local own u cur x
+  own=$(owner_unit)
+  for u in $(systemctl --user list-units --type=service --state=running --no-legend 2>/dev/null | awk '{print $1}'); do
+    case "$u" in
+      gpu-claim-watch.service|hermes*.service) continue ;;
+    esac
+    [ -n "$own" ] && [ "$u" = "$own" ] && continue
+    # The claim owner declares its own helper units here; they are part of the job.
+    skip=0
+    while read -r x; do
+      [ -n "$x" ] && [ "$u" = "$x" ] && skip=1
+    done < "$EXEMPT_FILE" 2>/dev/null
+    [ "$skip" = 1 ] && continue
+    cur=$(systemctl --user show -p MemoryCurrent --value "$u" 2>/dev/null)
+    case "$cur" in ''|*[!0-9]*) continue ;; esac
+    if [ "$cur" -gt "$MONO_MAX" ]; then
+      log "$u holds $((cur/1048576)) MiB while GPU claimed — stopping"
+      systemctl --user stop "$u" 2>/dev/null
+      log "$u stopped"
+    fi
+  done
+}
+
+held=0
+last_state=''
+
+while :; do
+  STATUS=$("$CLAIM" status 2>&1 | head -1)
+  case "$STATUS" in
+    stale*)
+      # owner died without releasing — clear it, or llama-swap's condition
+      # would stay blocked forever by a corpse
+      log "stale claim ($STATUS) — removing"
+      rm -f "$LOCK"
+      STATUS=free
+      ;;
+  esac
+  case "$STATUS" in
+    free*) state=free ;;
+    *)     state=held ;;
+  esac
+
+  if [ "$state" != "$last_state" ]; then
+    log "claim $state$( [ "$state" = held ] && echo " ($("$CLAIM" status 2>&1 | head -1))" )"
+    last_state=$state
+    [ "$state" = free ] && stub_stop
+  fi
+
+  if [ "$state" = held ]; then
+    # Resident services that load weights onto a card. Add a unit here when it
+    # gains a GPU context — the drop-in at <unit>.service.d/gpu-claim.conf keeps
+    # it from *starting* during a claim; this list stops one already running.
+    for u in llama-swap comfyui; do
+      systemctl --user is-active --quiet "$u" || continue
+      log "$u active while GPU claimed — stopping"
+      if [ "$u" = llama-swap ]; then
+        curl -s -m 5 http://localhost:8080/unload >/dev/null 2>&1 || true
+        sleep 2
+      fi
+      systemctl --user stop "$u"
+      log "$u stopped"
+    done
+    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'honcho-server-deriver-1'; then
+      log "honcho deriver up while GPU claimed — stopping"
+      ( cd "$COMPOSE_DIR" && docker compose stop deriver >/dev/null 2>&1 )
+      log "deriver stopped"
+    fi
+    stub_start
+    tick=$((tick+1))
+    [ $((tick % 6)) -eq 0 ] && memory_guard
+  fi
+
+  sleep "$INTERVAL"
+done

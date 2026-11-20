@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Retrieve content that Headroom replaced with a <<ccr:HASH,...>> marker.
+
+The headroom proxy caches the original bytes locally; this reads that cache
+directly so a compressed tool output can be recovered without re-running the
+command. Entries carry a 1800 s TTL and headroom prunes them, so retrieve
+soon after the marker appears.
+
+Usage:
+    ccr-get 8ee64ae6902b              # by hash
+    ccr-get '<<ccr:8ee64ae6902b,...>>' # paste the marker verbatim
+    ccr-get --list [N]                # newest N entries (default 10)
+    ccr-get --last                    # most recent entry
+"""
+import json
+import re
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+DB = Path.home() / ".headroom" / "ccr_store.db"
+
+
+def rows(limit=None, hash_only=None):
+    if not DB.exists():
+        sys.exit(f"no ccr store at {DB}")
+    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    q = "select hash, entry_json, created_at, ttl from ccr_entries"
+    args = ()
+    if hash_only:
+        q += " where hash like ?"
+        args = (f"{hash_only}%",)
+    q += " order by created_at desc"
+    if limit:
+        q += f" limit {int(limit)}"
+    for h, j, cr, ttl in con.execute(q, args):
+        try:
+            e = json.loads(j)
+        except Exception:
+            e = {"original_content": j}
+        yield h, e, cr, ttl
+
+
+def age(cr, ttl):
+    a = time.time() - cr
+    state = "EXPIRED" if ttl and a > ttl else "ok"
+    return f"{a:.0f}s ago ({state}, ttl {ttl or '-'}s)"
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv:
+        sys.exit(__doc__)
+    if argv[0] == "--list":
+        n = int(argv[1]) if len(argv) > 1 else 10
+        for h, e, cr, ttl in rows(limit=n):
+            first = (e.get("original_content") or "").strip().splitlines()[0][:70]
+            print(f"{h}  {age(cr, ttl):32s} {len(e.get('original_content') or '')}B  {first}")
+        return
+    if argv[0] == "--last":
+        got = list(rows(limit=1))
+        if not got:
+            sys.exit("store empty")
+        h, e, cr, ttl = got[0]
+        print(e.get("original_content", ""), end="" if e.get("original_content", "").endswith("\n") else "\n")
+        print(f"[ccr-get] {h} {age(cr, ttl)}", file=sys.stderr)
+        return
+    m = re.search(r"ccr:([0-9a-f]{6,})", argv[0])
+    key = m.group(1) if m else argv[0]
+    hits = list(rows(hash_only=key))
+    if not hits:
+        sys.exit(f"[ccr-get] no entry for {key!r} — expired (ttl 1800s) or never cached; re-run the command")
+    h, e, cr, ttl = hits[0]
+    body = e.get("original_content") or ""
+    expired = ttl and (time.time() - cr) > ttl
+    if expired:
+        print(f"[ccr-get] WARNING {h} is past its TTL but still present", file=sys.stderr)
+    print(body, end="" if body.endswith("\n") else "\n")
+    meta = e.get("tool_name") or "?"
+    print(f"[ccr-get] {h} {age(cr, ttl)} tool={meta} {len(body)}B", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

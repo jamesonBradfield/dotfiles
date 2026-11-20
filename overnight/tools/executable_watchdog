@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""watchdog — edge-triggered status watchers delivered as Hermes cron jobs.
+
+A watchdog is a shell probe that prints `key=value` lines. Every tick runs the probe,
+hashes the values, and prints NOTHING unless the hash changed, an alert regex matched,
+the probe started failing, or a done regex matched. Empty stdout = no message, which is
+what makes it cheap: one shell script per tick, no model in the loop.
+
+  watchdog init NAME --probe 'CMD' --emit 'TPL' [--interval 20m] [--alerts RE]
+                     [--done RE] [--repeat 36] [--deliver origin] [--noise key,key]
+  watchdog tick NAME        # cron entry point: 0 or 1 line
+  watchdog run NAME         # force one emit (tests the speaking path)
+  watchdog test NAME        # prove: first tick emits, second is silent, forced run emits
+  watchdog status [NAME]    # state, ticks, idle ticks, job id, last emit
+  watchdog arm NAME         # write the cron wrapper + register the no-agent job
+  watchdog disarm NAME      # remove the job (spec and state kept)
+  watchdog log NAME         # last emits for this watchdog
+
+Specs: ~/.config/watchdogs/NAME.json     State: ~/.local/state/watchdog/NAME.json
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+SPEC_DIR = Path(os.path.expanduser("~/.config/watchdogs"))
+STATE_DIR = Path(os.path.expanduser("~/.local/state/watchdog"))
+WRAPPER_DIR = Path(os.path.expanduser("~/.config/hermes/scripts"))
+LOG_MAX = 200
+
+
+# ---------- plumbing ----------
+
+def spec_path(name: str) -> Path:
+    return SPEC_DIR / f"{name}.json"
+
+
+def state_path(name: str) -> Path:
+    return STATE_DIR / f"{name}.json"
+
+
+def load(path: Path, default: dict) -> dict:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return dict(default)
+
+
+def save(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    tmp.replace(path)
+
+
+def load_spec(name: str) -> dict:
+    p = spec_path(name)
+    if not p.exists():
+        die(f"no spec at {p} — run: watchdog init {name} --probe ... --emit ...")
+    return json.loads(p.read_text())
+
+
+def die(msg: str) -> None:
+    print(f"watchdog: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def parse_fields(text: str) -> dict:
+    """`key=value` per line; first token wins. Non-conforming lines go to `_text`."""
+    fields: dict[str, str] = {}
+    extra: list[str] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        m = re.match(r"^([A-Za-z_][\w./-]*)=(.*)$", line)
+        if m:
+            fields[m.group(1)] = m.group(2).strip()
+        else:
+            extra.append(line)
+    if extra:
+        fields["_text"] = " | ".join(extra[-4:])
+    return fields
+
+
+class SafeDict(dict):
+    def __missing__(self, key):  # noqa: D105
+        return ""
+
+
+PH = re.compile(r"\{([A-Za-z_][\w.]*)(\?)?\}")
+ATOM = r"(?<!\S)[A-Za-z_][\w./-]={ph}"
+
+
+def render(template: str, ctx: dict) -> str:
+    """`{key}` renders the value or `?` when missing (loud); `{key?}` renders empty and
+    removes its whole `name={key?}` atom, so optional clauses vanish cleanly.
+    Keep one value per atom and put the unit in the probe value."""
+    missing: list[str] = []
+
+    def sub(m: re.Match) -> str:
+        key, optional = m.group(1), m.group(2)
+        val = ctx.get(key, "")
+        if val != "":
+            return str(val)
+        if optional:
+            return f"\x00{key}\x00"
+        missing.append(key)
+        return "?"
+
+    out = PH.sub(sub, template)
+    for key in set(re.findall(r"\x00(\w+)\x00", out)):
+        out = re.sub(ATOM.format(ph=re.escape(f"\x00{key}\x00")), "", out)
+        out = out.replace(f"\x00{key}\x00", "")
+    out = re.sub(r"\s{2,}", " ", out).strip()
+    out = re.sub(r"\s+([,;:])", r"\1", out).strip(" ,;:|")
+    if missing:
+        out = f"{out} (missing: {','.join(sorted(set(missing)))})"
+    return out
+
+
+# ---------- probe ----------
+
+def run_probe(spec: dict) -> tuple[str, int, str]:
+    cmd = spec["probe"]
+    try:
+        proc = subprocess.run(
+            cmd, shell=True, capture_output=True, text=True, timeout=spec.get("timeout", 60)
+        )
+        return proc.stdout, proc.returncode, proc.stderr.strip()
+    except subprocess.TimeoutExpired:
+        return "", 124, f"probe timed out after {spec.get('timeout', 60)}s"
+    except OSError as exc:
+        return "", 127, str(exc)
+
+
+def signature(spec: dict, fields: dict) -> str:
+    noise = set(spec.get("noise", [])) | {"_text"}
+    core = {k: v for k, v in fields.items() if k not in noise}
+    return hashlib.blake2b(
+        json.dumps(core, sort_keys=True).encode(), digest_size=12
+    ).hexdigest()
+
+
+# ---------- tick ----------
+
+def tick(name: str, force: bool = False) -> str:
+    """Return the line to print, or '' for a silent tick."""
+    spec = load_spec(name)
+    st = load(state_path(name), {"sig": "", "ticks": 0, "idle": 0, "alert": "", "rc": 0,
+                                 "finished": False, "emits": [], "last_tick": 0,
+                                 "last_emit": 0})
+    if st.get("finished") and not force:
+        return ""
+
+    text, rc, err = run_probe(spec)
+    fields = parse_fields(text)
+    if err:
+        fields["_err"] = err
+    sig = signature(spec, fields)
+    changed = sig != st.get("sig")
+    st["ticks"] = int(st.get("ticks", 0)) + 1
+    st["idle"] = 0 if changed or force else int(st.get("idle", 0)) + 1
+    st["last_tick"] = int(time.time())
+
+    done_re = spec.get("done")
+    alert_re = spec.get("alerts")
+    alert_hit = ""
+    if alert_re:
+        m = re.search(alert_re, text + ("\n" + err if err else ""))
+        alert_hit = m.group(0).strip() if m else ""
+
+    reason = ""
+    if done_re and re.search(done_re, text):
+        reason, st["finished"] = "done", True
+    elif alert_hit and alert_hit != st.get("alert"):
+        reason = "alert"
+    elif alert_hit:
+        reason = ""  # same alert text, already reported
+    elif rc != 0 and rc != st.get("rc"):
+        reason = "error"
+    elif changed or force:
+        reason = "change" if changed else "manual"
+
+    st["sig"] = sig
+    st["rc"] = rc
+    st["alert"] = alert_hit or st.get("alert", "")
+
+    if not reason:
+        save(state_path(name), st)
+        return ""
+
+    ctx = dict(fields)
+    ctx.update(
+        _name=name,
+        _ticks=st["ticks"],
+        _idle=st["idle"],
+        _alert=alert_hit,
+        _rc=rc,
+        _reason=reason,
+        _err=fields.get("_err", ""),
+    )
+    if spec.get("stamp", True):
+        ctx["_time"] = time.strftime("%H:%M")
+
+    line = render(spec["emit"], ctx)
+    if reason == "alert" and not line.startswith("ALERT"):
+        line = f"ALERT {line}"
+    elif reason == "error":
+        line = f"PROBE FAILED rc={rc} {line}"
+    elif reason == "done":
+        line = f"DONE {line}"
+
+    st.setdefault("emits", []).append({"t": int(time.time()), "reason": reason, "line": line})
+    st["emits"] = st["emits"][-LOG_MAX:]
+    st["last_emit"] = int(time.time())
+    save(state_path(name), st)
+    return line
+
+
+# ---------- commands ----------
+
+def cmd_init(args) -> int:
+    name = args.name
+    if spec_path(name).exists() and not args.force:
+        die(f"spec exists: {spec_path(name)} (use --force)")
+    spec = {
+        "name": name,
+        "probe": args.probe,
+        "emit": args.emit,
+        "interval": args.interval,
+        "repeat": args.repeat,
+        "deliver": args.deliver,
+        "noise": [k.strip() for k in (args.noise or "").split(",") if k.strip()],
+        "timeout": args.timeout,
+        "stamp": not args.no_stamp,
+    }
+    if args.alerts:
+        spec["alerts"] = args.alerts
+    if args.done:
+        spec["done"] = args.done
+    save(spec_path(name), spec)
+    print(f"spec written: {spec_path(name)}")
+    print("next: watchdog test " + name)
+    return 0
+
+
+def cmd_tick(args) -> int:
+    line = tick(args.name, force=False)
+    if line:
+        print(line)
+    return 0
+
+
+def cmd_run(args) -> int:
+    line = tick(args.name, force=True)
+    print(line or "(nothing — watchdog marked finished; re-init or edit the spec)")
+    return 0
+
+
+def cmd_test(args) -> int:
+    """Prove both paths: emit on first tick, silence on the second, emit when forced."""
+    name = args.name
+    st_path = state_path(name)
+    saved = st_path.read_text() if st_path.exists() else None
+
+    first = tick(name, force=False)
+    second = tick(name, force=False)
+    third = tick(name, force=True)
+
+    ok = bool(first) and not second and bool(third)
+    print(f"tick 1 (expect a line): {first!r}")
+    print(f"tick 2 (expect silence): {second!r}")
+    print(f"forced  (expect a line): {third!r}")
+    print("PASS" if ok else "FAIL")
+
+    if args.restore and saved is not None:
+        st_path.write_text(saved)
+        print("state restored")
+    return 0 if ok else 1
+
+
+def cmd_status(args) -> int:
+    names = [args.name] if args.name else sorted(p.stem for p in SPEC_DIR.glob("*.json"))
+    if not names:
+        print("no watchdogs")
+        return 0
+    for name in names:
+        spec = load(spec_path(name), {})
+        st = load(state_path(name), {})
+        job = spec.get("job_id", "-")
+        state = "finished" if st.get("finished") else ("idle" if st.get("ticks") else "new")
+        ago = (
+            f"{int((time.time() - st['last_tick']) / 60)}m"
+            if st.get("last_tick")
+            else "-"
+        )
+        print(
+            f"{name}: {state} ticks={st.get('ticks', 0)} idle={st.get('idle', 0)} "
+            f"last_tick={ago} job={job} interval={spec.get('interval', '?')} "
+            f"deliver={spec.get('deliver', 'origin')}"
+        )
+        if args.verbose and st.get("emits"):
+            for e in st["emits"][-args.verbose:]:
+                print(f"   {time.strftime('%F %H:%M', time.localtime(e['t']))} "
+                      f"[{e['reason']}] {e['line']}")
+    return 0
+
+
+def cmd_arm(args) -> int:
+    name = args.name
+    spec = load_spec(name)
+    WRAPPER_DIR.mkdir(parents=True, exist_ok=True)
+    wrapper = WRAPPER_DIR / f"watchdog-{name}.sh"
+    wrapper.write_text(
+        "#!/usr/bin/env bash\n"
+        f"# generated by `watchdog arm {name}` — edge-triggered tick, silent unless state changes\n"
+        f'exec {shlex.quote(sys.executable)} {shlex.quote(os.path.abspath(__file__))} tick {shlex.quote(name)}\n'
+    )
+    wrapper.chmod(0o755)
+
+    if spec.get("job_id") and not args.replace:
+        print(f"already armed as job {spec['job_id']} (use --replace)")
+        return 0
+    if spec.get("job_id"):
+        subprocess.run(["hermes", "cron", "remove", spec["job_id"]], check=False,
+                       capture_output=True, text=True)
+
+    cmd = [
+        "hermes", "cron", "create",
+        "--name", f"watchdog:{name}",
+        "--script", wrapper.name,
+        "--no-agent",
+        "--deliver", spec.get("deliver", "origin"),
+        "--repeat", str(spec.get("repeat", 36)),
+        f"every {spec.get('interval', '20m')}",
+        f"edge-triggered watchdog '{name}': silent unless the probe signature changes, "
+        f"an alert regex matches, or the probe starts failing.",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    out = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode != 0:
+        print(out.strip())
+        die("hermes cron create failed")
+    m = re.search(r"\b([0-9a-f]{12})\b", out)
+    if m:
+        spec["job_id"] = m.group(1)
+        save(spec_path(name), spec)
+    print(out.strip())
+    print(f"wrapper: {wrapper}")
+    print(f"job_id: {spec.get('job_id', '?')}")
+    return 0
+
+
+def cmd_disarm(args) -> int:
+    name = args.name
+    spec = load_spec(name)
+    job = spec.get("job_id")
+    if not job:
+        print("not armed")
+        return 0
+    proc = subprocess.run(["hermes", "cron", "remove", job], capture_output=True, text=True)
+    print(((proc.stdout or "") + (proc.stderr or "")).strip())
+    spec.pop("job_id", None)
+    save(spec_path(name), spec)
+    return 0
+
+
+def cmd_log(args) -> int:
+    st = load(state_path(args.name), {})
+    for e in st.get("emits", [])[-args.lines:]:
+        print(f"{time.strftime('%F %H:%M:%S', time.localtime(e['t']))} [{e['reason']}] {e['line']}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="watchdog", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("init", help="write a spec")
+    p.add_argument("name")
+    p.add_argument("--probe", required=True, help="shell command printing key=value lines")
+    p.add_argument("--emit", required=True, help="output template using {key} placeholders")
+    p.add_argument("--interval", default="20m")
+    p.add_argument("--repeat", type=int, default=36)
+    p.add_argument("--deliver", default="origin")
+    p.add_argument("--alerts", help="regex; any match emits immediately")
+    p.add_argument("--done", help="regex; match emits DONE and stops further emits")
+    p.add_argument("--noise", help="comma-separated keys excluded from the change signature")
+    p.add_argument("--timeout", type=int, default=60)
+    p.add_argument("--no-stamp", action="store_true", help="omit {_time}")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("tick", help="run one tick (cron entry point)")
+    p.add_argument("name")
+    p.set_defaults(func=cmd_tick)
+
+    p = sub.add_parser("run", help="force one emit")
+    p.add_argument("name")
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("test", help="prove emit / silent / forced-emit")
+    p.add_argument("name")
+    p.add_argument("--restore", action="store_true", help="restore prior state afterwards")
+    p.set_defaults(func=cmd_test)
+
+    p = sub.add_parser("status", help="show watchdog state")
+    p.add_argument("name", nargs="?")
+    p.add_argument("-v", "--verbose", type=int, default=0, help="show last N emits")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("arm", help="register the cron job")
+    p.add_argument("name")
+    p.add_argument("--replace", action="store_true")
+    p.set_defaults(func=cmd_arm)
+
+    p = sub.add_parser("disarm", help="remove the cron job")
+    p.add_argument("name")
+    p.set_defaults(func=cmd_disarm)
+
+    p = sub.add_parser("log", help="recent emits")
+    p.add_argument("name")
+    p.add_argument("-n", "--lines", type=int, default=10)
+    p.set_defaults(func=cmd_log)
+
+    args = ap.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

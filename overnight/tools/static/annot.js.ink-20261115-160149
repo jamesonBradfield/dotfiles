@@ -1,0 +1,980 @@
+/* annot.js — text highlights and pen ink for runbook documents.
+ *
+ * Loaded by BOTH surfaces so they cannot drift:
+ *   standalone viewer  -> /static/annot.js   (runbook_viewer.py, port 8892)
+ *   Hermes dashboard   -> /api/plugins/runbook/annot.js  (served from this file)
+ *
+ * Host page sets:
+ *   window.ANNO_CFG = { base, doc, token, root }
+ *     base  "" for the standalone viewer, "/api/plugins/runbook" for the dashboard
+ *     doc   absolute path of the markdown file
+ *     root  CSS selector of the rendered-document container (default "#view-pane")
+ *
+ * Then calls Anno.mount() after the document DOM exists, and Anno.unmount()
+ * before it is replaced. Nothing is added to the page until Anno.enable().
+ *
+ * Two layers, one store:
+ *   text — highlight anchored to a quote (exact + prefix/suffix context)
+ *   ink  — stroke anchored to the block under the pen, points normalised to
+ *          that block's box, so a scribble rides its paragraph on reflow.
+ *
+ * All user text reaches the DOM through textContent / createElement. The only
+ * innerHTML use is clearing a container, which cannot inject markup.
+ */
+(function () {
+  "use strict";
+
+  var CFG = window.ANNO_CFG || {};
+  var ENDPOINT = CFG.endpoint || "/annot/api";
+  var DOC = CFG.doc || "";
+  var TOKEN = CFG.token || "";
+  var ROOT_SEL = CFG.root || "#view-pane";
+
+  var COLORS = { yellow: "#ffe066", green: "#8ce99a", blue: "#8ecbff", pink: "#ffa8c5" };
+  var MARK_CLASS = "anno-mark";
+  var PALM_MS = 1500;
+
+  var state = {
+    enabled: false,
+    mode: "ink",           // ink (pen) | text (highlight)
+    items: [],
+    stale: {},
+    root: null,
+    canvas: null,
+    ctx: null,
+    drawing: null,
+    lastPenAt: 0,
+    raf: 0,
+    orphans: [],
+    dpr: Math.min(3, window.devicePixelRatio || 1),
+  };
+
+  /* ------------------------------------------------------------ plumbing */
+
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = { "Content-Type": "application/json" };
+    if (TOKEN) headers["X-Runbook-Token"] = TOKEN;
+    return fetch(ENDPOINT + path, {
+      method: opts.method || "GET",
+      headers: headers,
+      credentials: "same-origin",
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var body = null;
+        try { body = t ? JSON.parse(t) : null; } catch (e) { body = null; }
+        if (!r.ok) {
+          var why = (body && (body.error || body.detail)) || (t || "").slice(0, 160);
+          throw new Error("HTTP " + r.status + (why ? ": " + why : ""));
+        }
+        return body || {};
+      });
+    });
+  }
+
+  function normWs(s) {
+    return String(s || "").replace(/\s+/g, " ").trim();
+  }
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+
+  function toast(msg) {
+    var t = document.getElementById("anno-toast");
+    if (!t) {
+      t = el("div", "");
+      t.id = "anno-toast";
+      t.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);" +
+        "background:#111;color:#eee;padding:8px 14px;border-radius:8px;font:13px system-ui;" +
+        "z-index:80;opacity:.95;max-width:80vw;";
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    clearTimeout(t._t);
+    t._t = setTimeout(function () { if (t.parentNode) t.remove(); }, 3500);
+  }
+
+  /* ------------------------------------------------------- text anchors */
+
+  /* Flatten every text node under the root into one string plus an index, so a
+   * quote can be located the same way regardless of how the HTML is shaped. */
+  function buildMap(root) {
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var parts = [];
+    var nodes = [];
+    var pos = 0;
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.parentNode && node.parentNode.tagName === "SCRIPT") continue;
+      var t = node.nodeValue || "";
+      if (!t) continue;
+      nodes.push({ node: node, start: pos, end: pos + t.length });
+      parts.push(t);
+      pos += t.length;
+    }
+    return { text: parts.join(""), nodes: nodes };
+  }
+
+  function offsetsToRange(map, start, end) {
+    var first = null, last = null;
+    for (var i = 0; i < map.nodes.length; i++) {
+      var n = map.nodes[i];
+      /* first = the node that CONTAINS the start offset (not merely precedes it,
+       * or setStart lands past the end of an earlier, shorter node). */
+      if (!first && start < n.end) first = n;
+      if (n.end >= end) { last = n; break; }
+    }
+    if (!first || !last) return null;
+    var head = Math.min(Math.max(0, start - first.start), first.node.nodeValue.length);
+    var tail = Math.min(Math.max(0, end - last.start), last.node.nodeValue.length);
+    var range = document.createRange();
+    range.setStart(first.node, head);
+    range.setEnd(last.node, tail);
+    return range;
+  }
+
+  function headingBefore(map, start) {
+    var heads = state.root.querySelectorAll("h1,h2,h3,h4,h5,h6");
+    var found = "";
+    var acc = 0;
+    for (var j = 0; j < heads.length; j++) {
+      var txt = normWs(heads[j].textContent);
+      if (!txt) continue;
+      var at = map.text.indexOf(txt, acc);
+      if (at === -1) continue;
+      if (at < start) { found = txt; acc = at + txt.length; }
+      else break;
+    }
+    return found.slice(0, 200);
+  }
+
+  /* Pick the best occurrence of a quote: prefix/suffix agreement wins, then the
+   * one nearest the recorded heading, then the first. */
+  function locate(map, item) {
+    var quote = item.exact || "";
+    if (!quote) return null;
+    var hits = [];
+    var from = 0, at;
+    while ((at = map.text.indexOf(quote, from)) !== -1) {
+      hits.push(at);
+      from = at + Math.max(1, quote.length);
+    }
+    if (!hits.length) return null;
+    if (hits.length === 1) return { start: hits[0], end: hits[0] + quote.length };
+
+    var prefix = normWs(item.prefix || "");
+    var suffix = normWs(item.suffix || "");
+    var best = null, bestScore = -1;
+    for (var i = 0; i < hits.length; i++) {
+      var s = hits[i];
+      var before = normWs(map.text.slice(Math.max(0, s - 80), s));
+      var after = normWs(map.text.slice(s + quote.length, s + quote.length + 80));
+      var score = 0;
+      if (prefix && before.slice(-prefix.length) === prefix) score += 3;
+      if (suffix && after.slice(0, suffix.length) === suffix) score += 3;
+      if (item.heading) {
+        var headAt = map.text.lastIndexOf(item.heading, s);
+        if (headAt !== -1) score += 1 + headAt / Math.max(1, map.text.length);
+      }
+      if (score > bestScore) { bestScore = score; best = { start: s, end: s + quote.length }; }
+    }
+    return best;
+  }
+
+  function clearMarks() {
+    if (!state.root) return;
+    var marks = state.root.querySelectorAll("mark." + MARK_CLASS);
+    for (var i = 0; i < marks.length; i++) {
+      var m = marks[i];
+      var parent = m.parentNode;
+      while (m.firstChild) parent.insertBefore(m.firstChild, m);
+      parent.removeChild(m);
+    }
+    state.root.normalize();
+  }
+
+  /* Wrap every text node the range touches. surroundContents() throws when a
+   * range crosses element boundaries, which is common in rendered markdown, so
+   * per-node wrapping is used instead: one mark per fragment, same id. */
+  function wrapRange(range, item) {
+    var parts = [];
+    var walker = document.createTreeWalker(state.root, NodeFilter.SHOW_TEXT, null);
+    var n;
+    while ((n = walker.nextNode())) {
+      if (!range.intersectsNode(n)) continue;
+      var start = n === range.startContainer ? range.startOffset : 0;
+      var end = n === range.endContainer ? range.endOffset : n.nodeValue.length;
+      if (end > start) parts.push({ node: n, start: start, end: end });
+    }
+    parts.forEach(function (part) {
+      var target = part.node;
+      if (part.end < target.nodeValue.length) target.splitText(part.end);
+      if (part.start > 0) target = target.splitText(part.start);
+      var mark = el("mark", MARK_CLASS + " anno-" + (item.color || "yellow"));
+      mark.dataset.annoId = item.id;
+      mark.title = item.note || item.exact || "";
+      target.parentNode.insertBefore(mark, target);
+      mark.appendChild(target);
+    });
+  }
+
+  function applyTextMarks() {
+    if (!state.root) return;
+    clearMarks();
+    state.orphans = [];
+    state.items.forEach(function (item) {
+      if (item.kind === "ink") return;
+      /* Rebuild the index per item: wrapping the previous mark split its text
+       * nodes, so a map captured earlier holds stale nodes with stale lengths. */
+      var map = buildMap(state.root);
+      var span = locate(map, item);
+      if (!span) { state.orphans.push(item.id); return; }
+      var range = offsetsToRange(map, span.start, span.end);
+      if (!range) { state.orphans.push(item.id); return; }
+      try { wrapRange(range, item); } catch (e) { state.orphans.push(item.id); }
+    });
+  }
+
+  function makeAnchor(range) {
+    var pre = document.createRange();
+    pre.setStart(state.root, 0);
+    pre.setEnd(range.startContainer, range.startOffset);
+    var before = pre.toString();
+    var post = document.createRange();
+    post.setStart(range.endContainer, range.endOffset);
+    post.setEnd(state.root, state.root.childNodes.length);
+    var after = post.toString();
+    return {
+      exact: normWs(range.toString()).slice(0, 4000),
+      prefix: before.slice(-40),
+      suffix: after.slice(0, 40),
+      heading: headingBefore(buildMap(state.root), before.length),
+    };
+  }
+
+  /* --------------------------------------------------- ink (page space) ---
+   *
+   * A stroke is normalised to the document container's own box, not to a block
+   * of text. That is the whole difference between a highlighter and a pen: a
+   * stroke lands wherever it went (margin, whitespace, across three paragraphs)
+   * and it follows the page as you scroll, because every point is re-projected
+   * through the container's current rect on each frame.
+   *
+   * The canvas is pointer-events:none, so it never eats a touch. Pen strokes
+   * are captured on window in the capture phase; a finger is left alone and
+   * scrolls the page natively, exactly as it should.
+   */
+
+  function rootChildren() {
+    if (!state.root) return [];
+    var kids = [];
+    for (var i = 0; i < state.root.children.length; i++) kids.push(state.root.children[i]);
+    return kids;
+  }
+
+  /* Text of a block as a label. Mermaid renders an <svg> whose injected <style>
+   * and random #mermaid-<id> selectors were leaking into the key ("#mermaid-17
+   * …{font-family:…}"), so the node is cloned and non-content elements are
+   * dropped before reading text. The clone also keeps this a pure read. */
+  function blockKeyOf(node) {
+    if (!node) return "";
+    var txt;
+    if (node.querySelector && (node.tagName === "PRE" || node.tagName === "DIV")) {
+      var c = node.cloneNode(true);
+      var junk = c.querySelectorAll("style,script,defs,marker");
+      for (var i = 0; i < junk.length; i++) junk[i].parentNode.removeChild(junk[i]);
+      txt = c.textContent || "";
+    } else {
+      txt = node.textContent || "";
+    }
+    return normWs(txt).slice(0, 120);
+  }
+
+  /* Legacy block-anchored strokes (pre page-space) still resolve for jump-to. */
+  function blockFor(key) {
+    if (!key) return null;
+    var kids = rootChildren();
+    for (var i = 0; i < kids.length; i++) {
+      if (blockKeyOf(kids[i]).indexOf(key) === 0) return kids[i];
+    }
+    return null;
+  }
+
+  /* Two anchors, because they answer different questions.
+   *
+   * blockAt() is the block the pen landed ON and only resolves when it hit
+   * textable content: that is what "this note is about" means, and a margin
+   * scribble must never claim the paragraph beside it.
+   *
+   * regionAt() is the nearest block by vertical distance and always resolves.
+   * It is a locator, not a subject: the drawer shows it as "near ..." and
+   * jump-to uses it, so a stroke in the gutter is still findable in the doc. */
+  function blockAt(clientX, clientY) {
+    var el = document.elementFromPoint(clientX, clientY);
+    while (el && el !== state.root && el.parentNode !== state.root) el = el.parentNode;
+    if (el && el !== state.root && blockKeyOf(el)) return el;
+    return null;
+  }
+
+  function regionAt(clientY) {
+    var kids = rootChildren(), best = null, bestD = Infinity;
+    for (var i = 0; i < kids.length; i++) {
+      var k = blockKeyOf(kids[i]);
+      if (!k) continue;
+      var r = kids[i].getBoundingClientRect();
+      if (!r.height) continue;
+      var d = clientY < r.top ? r.top - clientY : (clientY > r.bottom ? clientY - r.bottom : 0);
+      if (d < bestD) { bestD = d; best = kids[i]; }
+    }
+    return best;
+  }
+
+  function docRect() {
+    if (!state.root) return null;
+    var r = state.root.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    return r;
+  }
+
+  function toNorm(clientX, clientY) {
+    var r = docRect();
+    if (!r) return null;
+    return [
+      Math.min(1, Math.max(0, (clientX - r.left) / r.width)),
+      Math.min(1, Math.max(0, (clientY - r.top) / r.height)),
+    ];
+  }
+
+  function strokeWidth(pressure) {
+    return 1.0 + 3.2 * (pressure == null ? 0.5 : pressure);
+  }
+
+  function drawInk() {
+    var cv = state.canvas, ctx = state.ctx;
+    if (!cv || !ctx) return;
+    var r = docRect();
+    ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+    ctx.clearRect(0, 0, cv.width / state.dpr, cv.height / state.dpr);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    if (!r) return;
+
+    function paint(points, color, pressure) {
+      if (!points || points.length < 2) return;
+      ctx.strokeStyle = COLORS[color] || COLORS.yellow;
+      ctx.beginPath();
+      var p = pressure == null ? 0.5 : pressure;
+      for (var i = 0; i < points.length; i++) {
+        var q = points[i];
+        var px = r.left + q[0] * r.width;
+        var py = r.top + q[1] * r.height;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        if (q[2] != null) p = q[2];
+      }
+      ctx.lineWidth = strokeWidth(p);
+      ctx.stroke();
+    }
+
+    (state.items || []).forEach(function (item) {
+      if (item.kind === "ink") paint(item.points, item.color, null);
+    });
+    if (state.drawing) paint(state.drawing.pts, state.drawing.color, state.drawing.pressure);
+  }
+
+  function scheduleDraw() {
+    if (state.raf) return;
+    state.raf = requestAnimationFrame(function () {
+      state.raf = 0;
+      drawInk();
+    });
+  }
+
+  function sizeCanvas() {
+    var cv = state.canvas;
+    if (!cv) return;
+    state.dpr = Math.min(3, window.devicePixelRatio || 1);
+    cv.width = Math.round(window.innerWidth * state.dpr);
+    cv.height = Math.round(window.innerHeight * state.dpr);
+    drawInk();
+  }
+
+  function ensureCanvas() {
+    if (state.canvas) return state.canvas;
+    var cv = el("canvas", "anno-canvas");
+    /* pointer-events:none is the point: the pen is captured on window, and a
+     * finger still reaches the page underneath to scroll it. */
+    cv.style.cssText = "position:fixed;left:0;top:0;width:100vw;height:100vh;" +
+      "z-index:60;pointer-events:none;";
+    document.body.appendChild(cv);
+    state.canvas = cv;
+    state.ctx = cv.getContext("2d");
+    sizeCanvas();
+    window.addEventListener("resize", sizeCanvas);
+    window.addEventListener("scroll", scheduleDraw, { passive: true });
+    bindPen();
+
+    return cv;
+  }
+
+  /* Finger scrolling is native. An earlier version set touch-action:none on the
+   * whole document in pen mode and re-implemented scrolling in JS; that froze
+   * the page whenever the mode guard, momentum or a missed pointerup got in the
+   * way. The pen suppresses its own scroll (preventDefault + a touch-action
+   * lock held only for the stroke), so touch needs no help. */
+
+  function inChrome(target) {
+    return !!(target && target.closest &&
+      target.closest("#anno-tray,#anno-drawer,#anno-list,#anno-pop,textarea,input,select,button"));
+  }
+
+  function bindPen() {
+    if (state.penBound) return;
+    state.penBound = true;
+    var opts = { capture: true, passive: false };
+    window.addEventListener("pointerdown", onDown, opts);
+    window.addEventListener("pointermove", onMove, opts);
+    window.addEventListener("pointerup", onUp, opts);
+    window.addEventListener("pointercancel", onUp, opts);
+  }
+
+  function penWanted(ev) {
+    if (!state.enabled || state.mode !== "ink" || !state.root) return false;
+    if (inChrome(ev.target)) return false;
+    if (ev.pointerType === "pen") return true;
+    if (ev.pointerType === "touch") {
+      /* palm resting on the screen while the pen is down: ignore it, but let a
+       * deliberate finger drag scroll. */
+      return ev.pointerType === "touch" && performance.now() - state.lastPenAt > PALM_MS && state.drawing !== null;
+    }
+    return ev.pointerType === "mouse" && ev.button === 0;
+  }
+
+  function onDown(ev) {
+    if (ev.pointerType === "pen") state.lastPenAt = performance.now();
+    if (!state.enabled || state.mode !== "ink" || !state.root) return;
+    if (inChrome(ev.target)) return;
+    /* Finger and mouse do not draw. Touch is left completely alone so the page
+     * scrolls and pinches natively; that is what "scroll as I do" needs. */
+    if (ev.pointerType !== "pen" && ev.pointerType !== "mouse") return;
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    var n = toNorm(ev.clientX, ev.clientY);
+    if (!n) return;
+    ev.preventDefault();
+    var blk = blockAt(ev.clientX, ev.clientY);
+    var reg = regionAt(ev.clientY);
+    state.drawing = {
+      color: state.penColor || "yellow",
+      pressure: ev.pressure || 0.5,
+      block_key: blk ? blockKeyOf(blk) : "",
+      region_key: reg ? blockKeyOf(reg) : "",
+      pts: [[n[0], n[1], ev.pressure || 0.5]],
+    };
+    /* Suppress page scrolling for this stroke only. A permanent touch-action
+     * rule would freeze finger scrolling everywhere, which is what made the
+     * page feel dead; this way the finger scrolls natively the moment the pen
+     * lifts. */
+    document.documentElement.style.touchAction = "none";
+    scheduleDraw();
+  }
+
+  function onMove(ev) {
+    if (!state.drawing) return;
+    if (ev.pointerType !== "pen" && ev.pointerType !== "mouse") return;
+    var batch = ev.getCoalescedEvents ? ev.getCoalescedEvents() : null;
+    var list = batch && batch.length ? batch : [ev];
+    ev.preventDefault();
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      var n = toNorm(e.clientX, e.clientY);
+      if (n) state.drawing.pts.push([n[0], n[1], e.pressure || state.drawing.pressure]);
+    }
+    scheduleDraw();
+  }
+
+  function onUp(ev) {
+    var d = state.drawing;
+    state.drawing = null;
+    document.documentElement.style.touchAction = "";
+    if (!d || d.pts.length < 2) { scheduleDraw(); return; }
+    var payload = {
+      kind: "ink",
+      color: d.color,
+      space: "page",
+      block_key: d.block_key || "",
+      region_key: d.region_key || "",
+      points: d.pts,
+      note: "",
+    };
+    api("", { method: "POST", body: { path: DOC, op: "add", payload: payload } })
+      .then(function (res) { state.items = res.items || []; scheduleDraw(); refreshDrawer(); })
+      .catch(function (e) { toast("ink save failed: " + e.message); scheduleDraw(); });
+  }
+
+  /* ------------------------------------------------------------ popover */
+
+  function closePopover() {
+    var p = document.getElementById("anno-pop");
+    if (p) p.remove();
+  }
+
+  function openPopover(rect, onSave, existing) {
+    closePopover();
+    var p = el("div", "");
+    p.id = "anno-pop";
+    p.style.cssText = "position:fixed;left:" + Math.max(8, Math.min(window.innerWidth - 300, rect.left)) +
+      "px;top:" + Math.min(window.innerHeight - 240, rect.bottom + 8) + "px;width:290px;" +
+      "background:#161b22;border:1px solid #30363d;border-radius:10px;padding:10px;" +
+      "z-index:70;box-shadow:0 10px 30px rgba(0,0,0,.5);font:13px system-ui;color:#e6edf3;";
+
+    var quote = el("div", "");
+    quote.style.cssText = "font-size:11px;color:#8b949e;max-height:48px;overflow:hidden;margin-bottom:8px;";
+    quote.textContent = existing ? normWs(existing.exact).slice(0, 160) : "";
+    p.appendChild(quote);
+
+    var sw = el("div", "");
+    sw.style.cssText = "display:flex;gap:8px;margin-bottom:8px;";
+    var chosen = (existing && existing.color) || state.penColor || "yellow";
+    Object.keys(COLORS).forEach(function (name) {
+      var b = el("button", "");
+      b.type = "button";
+      b.title = name;
+      b.style.cssText = "width:26px;height:26px;border-radius:50%;border:2px solid " +
+        (name === chosen ? "#e6edf3" : "transparent") + ";background:" + COLORS[name] + ";cursor:pointer;";
+      b.onclick = function () {
+        chosen = name;
+        Array.prototype.forEach.call(sw.children, function (c) { c.style.borderColor = "transparent"; });
+        b.style.borderColor = "#e6edf3";
+      };
+      sw.appendChild(b);
+    });
+    p.appendChild(sw);
+
+    var ta = el("textarea", "");
+    ta.value = (existing && existing.note) || "";
+    ta.placeholder = "note (optional)";
+    ta.rows = 3;
+    ta.style.cssText = "width:100%;box-sizing:border-box;background:#0d1117;color:#e6edf3;" +
+      "border:1px solid #30363d;border-radius:6px;padding:6px;font:13px system-ui;resize:vertical;";
+    p.appendChild(ta);
+
+    var row = el("div", "");
+    row.style.cssText = "display:flex;gap:8px;margin-top:8px;justify-content:flex-end;";
+    var cancel = el("button", "", "Cancel");
+    cancel.type = "button";
+    cancel.style.cssText = "padding:6px 10px;border-radius:6px;border:1px solid #30363d;background:#21262d;color:#e6edf3;cursor:pointer;";
+    cancel.onclick = closePopover;
+    var save = el("button", "", existing ? "Save" : "Save note");
+    save.type = "button";
+    save.style.cssText = "padding:6px 12px;border-radius:6px;border:0;background:#238636;color:#fff;cursor:pointer;";
+    save.onclick = function () { onSave(chosen, ta.value); closePopover(); };
+    row.appendChild(cancel);
+    row.appendChild(save);
+    p.appendChild(row);
+
+    document.body.appendChild(p);
+    ta.focus();
+  }
+
+  /* -------------------------------------------------------------- drawer */
+
+  function refreshDrawer() {
+    var body = document.getElementById("anno-list");
+    if (!body) return;
+    body.innerHTML = ""; /* clearing only: no markup is injected here */
+    if (!state.items.length) {
+      body.appendChild(el("div", "anno-empty", "No marks on this document yet."));
+      return;
+    }
+    state.items.forEach(function (item) {
+      var row = el("div", "anno-row");
+      var head = el("div", "anno-row-hd");
+      var chip = el("span", "anno-chip anno-" + (item.color || "yellow"));
+      head.appendChild(chip);
+      head.appendChild(el("span", "anno-kind", item.kind === "ink" ? "ink" : "text"));
+      head.appendChild(el("span", "anno-when", (item.created || "").replace("T", " ").slice(0, 16)));
+      if (state.stale[item.id]) head.appendChild(el("span", "anno-stale", "source changed"));
+      if (state.orphans.indexOf(item.id) !== -1) head.appendChild(el("span", "anno-stale", "text gone"));
+
+      row.appendChild(head);
+      var quote = item.kind === "ink"
+        ? (normWs(item.block_key) ||
+           ("marginalia \u00b7 near \u201c" + normWs(item.region_key).slice(0, 70) + "\u201d"))
+        : normWs(item.exact);
+      row.appendChild(el("div", "anno-quote", quote.slice(0, 160)));
+      if (item.note) row.appendChild(el("div", "anno-note", item.note));
+
+      var acts = el("div", "anno-acts");
+      var jump = el("button", "anno-mini", item.kind === "ink" ? "show" : "find");
+      jump.type = "button";
+      jump.onclick = function () { jumpTo(item); };
+      var del = el("button", "anno-mini anno-mini--del", "delete");
+      del.type = "button";
+      del.onclick = function () { removeItem(item.id); };
+      acts.appendChild(jump);
+      acts.appendChild(del);
+      row.appendChild(acts);
+      body.appendChild(row);
+    });
+  }
+
+  function jumpTo(item) {
+    if (item.kind === "ink") {
+      var r = docRect();
+      if (r && item.points && item.points.length) {
+        var target = r.top + item.points[0][1] * r.height - window.innerHeight / 2;
+        window.scrollBy({ top: target, behavior: "smooth" });
+        return;
+      }
+      var blk = blockFor(item.block_key || "");
+      if (blk) blk.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    var mark = state.root && state.root.querySelector('mark[data-anno-id="' + item.id + '"]');
+    if (mark) { mark.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+    if (item.heading) {
+      var heads = state.root.querySelectorAll("h1,h2,h3,h4,h5,h6");
+      for (var i = 0; i < heads.length; i++) {
+        if (normWs(heads[i].textContent) === normWs(item.heading)) {
+          heads[i].scrollIntoView({ behavior: "smooth", block: "start" });
+          return;
+        }
+      }
+    }
+    toast("that text is no longer in the document");
+  }
+
+  function removeItem(id) {
+    api("", { method: "POST", body: { path: DOC, op: "delete", id: id } })
+      .then(function (res) {
+        state.items = res.items || [];
+        applyTextMarks();
+        scheduleDraw();
+        refreshDrawer();
+      })
+      .catch(function (e) { toast("delete failed: " + e.message); });
+  }
+
+  function exportMarks() {
+    api("/export", { method: "POST", body: { path: DOC } })
+      .then(function (res) { toast("appended to " + (res.file || "journal")); })
+      .catch(function (e) { toast("export failed: " + e.message); });
+  }
+
+  /* ----------------------------------------------------------------- tray */
+
+  function clearAll() {
+    if (!window.confirm("Clear every mark on this document?")) return;
+    api("", { method: "POST", body: { path: DOC, op: "clear" } })
+      .then(function (res) {
+        state.items = res.items || [];
+        applyTextMarks();
+        scheduleDraw();
+        refreshDrawer();
+        toast("cleared");
+      })
+      .catch(function (e) { toast("clear failed: " + e.message); });
+  }
+
+  function markTray() {
+    var t = document.getElementById("anno-tray");
+    if (!t) return;
+    Array.prototype.forEach.call(t.querySelectorAll("button[data-mode]"), function (b) {
+      var on = b.dataset.mode === state.mode;
+      b.style.background = on ? "#1f6feb" : "#21262d";
+      b.style.borderColor = on ? "#1f6feb" : "#30363d";
+    });
+  }
+
+  function tray() {
+    var t = document.getElementById("anno-tray");
+    if (t) return t;
+    t = el("div", "");
+    t.id = "anno-tray";
+    t.style.cssText = "position:fixed;right:12px;top:12px;z-index:75;display:flex;gap:6px;" +
+      "background:#161b22;border:1px solid #30363d;border-radius:10px;padding:6px;" +
+      "box-shadow:0 6px 20px rgba(0,0,0,.4);font:13px system-ui;";
+
+    function btn(label, title, on) {
+      var b = el("button", "", label);
+      b.type = "button";
+      b.title = title || label;
+      b.style.cssText = "min-width:44px;min-height:34px;padding:4px 10px;border-radius:7px;" +
+        "border:1px solid #30363d;background:#21262d;color:#e6edf3;cursor:pointer;";
+      b.onclick = on;
+      return b;
+    }
+
+    function swatch(name) {
+      var b = el("button", "");
+      b.type = "button";
+      b.title = name;
+      b.dataset.color = name;
+      b.style.cssText = "width:26px;height:26px;border-radius:50%;border:2px solid " +
+        (name === (state.penColor || "yellow") ? "#e6edf3" : "transparent") +
+        ";background:" + COLORS[name] + ";cursor:pointer;padding:0;";
+      b.onclick = function () {
+        state.penColor = name;
+        Array.prototype.forEach.call(t.querySelectorAll("button[data-color]"), function (c) {
+          c.style.borderColor = c === b ? "#e6edf3" : "transparent";
+        });
+      };
+      return b;
+    }
+
+    var bPen = btn("🖊 Pen", "draw with the pen", function () { setMode("ink"); });
+    var bText = btn("✍️ Text", "select text to highlight", function () { setMode("text"); });
+    var bList = btn("📝 Notes", "all marks on this document", function () { toggleDrawer(); });
+    var bClear = btn("🗑", "clear every mark on this document", function () { clearAll(); });
+    var bOut = btn("✕", "leave annotate mode", function () { Anno.disable(); });
+    bPen.dataset.mode = "ink";
+    bText.dataset.mode = "text";
+    t.appendChild(bPen);
+    t.appendChild(bText);
+    t.appendChild(el("span", "anno-tray-sep")).style.cssText = "width:1px;background:#30363d;margin:0 2px;";
+    ["yellow", "green", "blue", "pink"].forEach(function (c) { t.appendChild(swatch(c)); });
+    t.appendChild(bList);
+    t.appendChild(bClear);
+    t.appendChild(bOut);
+    document.body.appendChild(t);
+    markTray();
+    return t;
+  }
+
+  function drawer() {
+    var d = document.getElementById("anno-drawer");
+    if (d) return d;
+    d = el("div", "");
+    d.id = "anno-drawer";
+    d.style.cssText = "position:fixed;right:0;top:0;height:100%;width:340px;max-width:92vw;" +
+      "background:#0d1117;border-left:1px solid #30363d;z-index:76;display:none;" +
+      "flex-direction:column;font:13px system-ui;color:#e6edf3;";
+
+    var hd = el("div", "");
+    hd.style.cssText = "display:flex;align-items:center;gap:8px;padding:12px;border-bottom:1px solid #30363d;";
+    hd.appendChild(el("b", "", "Notes"));
+    var spacer = el("span", "");
+    spacer.style.cssText = "flex:1;";
+    hd.appendChild(spacer);
+    var ex = el("button", "", "export");
+    ex.type = "button";
+    ex.style.cssText = "padding:5px 9px;border-radius:6px;border:1px solid #30363d;background:#21262d;color:#e6edf3;cursor:pointer;";
+    ex.onclick = exportMarks;
+    var cl = el("button", "", "✕");
+    cl.type = "button";
+    cl.style.cssText = "padding:5px 9px;border-radius:6px;border:1px solid #30363d;background:#21262d;color:#e6edf3;cursor:pointer;";
+    cl.onclick = function () { d.style.display = "none"; };
+    hd.appendChild(ex);
+    hd.appendChild(cl);
+
+    var list = el("div", "");
+    list.id = "anno-list";
+    list.style.cssText = "flex:1;overflow:auto;padding:10px;";
+    d.appendChild(hd);
+    d.appendChild(list);
+    document.body.appendChild(d);
+    refreshDrawer();
+    return d;
+  }
+
+  function toggleDrawer(force) {
+    var d = drawer();
+    var show = force == null ? d.style.display === "none" : force;
+    d.style.display = show ? "flex" : "none";
+    if (show) refreshDrawer();
+  }
+
+  /* ---------------------------------------------------------------- modes */
+
+  function setMode(mode) {
+    state.mode = mode === "text" ? "text" : "ink";
+    if (state.mode === "ink") {
+      ensureCanvas();
+      document.body.classList.add("anno-pen");
+      document.documentElement.classList.add("anno-pen");
+    } else {
+      document.body.classList.remove("anno-pen");
+      document.documentElement.classList.remove("anno-pen");
+      /* a stroke interrupted by unmount must not leave the page unscrollable */
+      document.documentElement.style.touchAction = "";
+    }
+    markTray();
+    scheduleDraw();
+  }
+
+  /* Text selection -> popover. Bound on the document so it works for the static
+   * page and for a React-owned container alike. */
+  function onSelectionEnd(ev) {
+    if (!state.enabled || state.mode !== "text") return;
+    if (ev && ev.target && ev.target.closest &&
+        ev.target.closest("#anno-pop,#anno-tray,#anno-drawer,#anno-list,canvas")) return;
+    var sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+    var range = sel.getRangeAt(0);
+    if (!state.root || !state.root.contains(range.commonAncestorContainer)) return;
+    if (!normWs(range.toString())) return;
+
+    var rect = range.getBoundingClientRect();
+    var anchor = makeAnchor(range);
+    openPopover(rect, function (color, note) {
+      var payload = { kind: "text", color: color, note: note };
+      Object.keys(anchor).forEach(function (k) { payload[k] = anchor[k]; });
+      api("", { method: "POST", body: { path: DOC, op: "add", payload: payload } })
+        .then(function (res) {
+          state.items = res.items || [];
+          sel.removeAllRanges();
+          applyTextMarks();
+          refreshDrawer();
+        })
+        .catch(function (e) { toast("save failed: " + e.message); });
+    }, null);
+  }
+
+  function onClickMark(ev) {
+    if (!state.enabled) return;
+    var m = ev.target.closest && ev.target.closest("mark." + MARK_CLASS);
+    if (!m) return;
+    var id = m.dataset.annoId;
+    var item = state.items.filter(function (i) { return i.id === id; })[0];
+    if (!item) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    var rect = m.getBoundingClientRect();
+    openPopover(rect, function (color, note) {
+      /* edit = replace: records are append-only by design */
+      api("", { method: "POST", body: { path: DOC, op: "delete", id: id } })
+        .then(function () {
+          return api("", {
+            method: "POST",
+            body: {
+              path: DOC, op: "add",
+              payload: {
+                kind: "text", color: color, note: note,
+                exact: item.exact, prefix: item.prefix, suffix: item.suffix,
+                heading: item.heading, tags: item.tags,
+              },
+            },
+          });
+        })
+        .then(function (res) {
+          state.items = res.items || [];
+          applyTextMarks();
+          refreshDrawer();
+        })
+        .catch(function (e) { toast("update failed: " + e.message); });
+    }, item);
+  }
+
+  /* ----------------------------------------------------------------- API */
+
+  var bound = false;
+  function bindOnce() {
+    if (bound) return;
+    bound = true;
+    document.addEventListener("pointerup", onSelectionEnd, true);
+    document.addEventListener("click", onClickMark, true);
+  }
+
+  var Anno = {
+    state: state,
+
+    mount: function (cfg) {
+      if (cfg) {
+        if (cfg.endpoint) ENDPOINT = cfg.endpoint;
+        if (cfg.doc) DOC = cfg.doc;
+        if (cfg.token != null) TOKEN = cfg.token;
+        if (cfg.root) ROOT_SEL = cfg.root;
+      }
+      state.root = document.querySelector(ROOT_SEL);
+      if (!state.root || !DOC) return Promise.resolve([]);
+      /* A document swap in the dashboard is unmount -> mount on a fresh DOM.
+       * Annotating is a mode the reader chose, so it survives the swap: restore
+       * the tool and re-show the tray instead of silently dropping to read mode
+       * with the toolbar button still lit. */
+      if (state.restore && state.restore.enabled) {
+        state.mode = state.restore.mode === "text" ? "text" : "ink";
+        state.restore = null;
+        Anno.enable();
+      }
+      state.restore = null;
+      return api("?p=" + encodeURIComponent(DOC))
+        .then(function (res) {
+          state.items = res.items || [];
+          state.stale = res.stale || {};
+          applyTextMarks();
+          scheduleDraw();
+          refreshDrawer();
+          return state.items;
+        })
+        .catch(function (e) {
+          /* a dead API must never break reading */
+          if (window.console) console.warn("annotations unavailable:", e.message);
+          return [];
+        });
+    },
+
+    unmount: function () {
+      closePopover();
+      if (state.canvas) { state.canvas.remove(); state.canvas = null; state.ctx = null; }
+      var t = document.getElementById("anno-tray");
+      if (t) t.remove();
+      var d = document.getElementById("anno-drawer");
+      if (d) d.remove();
+      document.body.classList.remove("anno-pen");
+      document.documentElement.classList.remove("anno-pen");
+      /* a stroke interrupted by unmount must not leave the page unscrollable */
+      document.documentElement.style.touchAction = "";
+      document.removeEventListener("pointerup", onSelectionEnd, true);
+      document.removeEventListener("click", onClickMark, true);
+      bound = false;
+      state.items = [];
+      state.restore = { enabled: state.enabled, mode: state.mode };
+      state.enabled = false;
+      state.root = null;
+    },
+
+    enable: function () {
+      if (state.enabled) return;
+      state.enabled = true;
+      bindOnce();
+      tray();
+      setMode("ink");
+      applyTextMarks();
+    },
+
+    disable: function () {
+      state.enabled = false;
+      state.restore = null;              /* an explicit off is not restored */
+      closePopover();
+      if (state.canvas) state.canvas.style.display = "none";
+      document.body.classList.remove("anno-pen");
+      document.documentElement.classList.remove("anno-pen");
+      /* a stroke interrupted by unmount must not leave the page unscrollable */
+      document.documentElement.style.touchAction = "";
+      var t = document.getElementById("anno-tray");
+      if (t) t.remove();
+      toggleDrawer(false);
+      if (bound) {
+        document.removeEventListener("pointerup", onSelectionEnd, true);
+        document.removeEventListener("click", onClickMark, true);
+        bound = false;
+      }
+      clearMarks();
+    },
+
+    toggle: function () {
+      if (state.enabled) Anno.disable(); else Anno.enable();
+      return state.enabled;
+    },
+
+    setMode: setMode,
+    items: function () { return state.items.slice(); },
+    redraw: function () { applyTextMarks(); scheduleDraw(); },
+  };
+
+  window.Anno = Anno;
+})();

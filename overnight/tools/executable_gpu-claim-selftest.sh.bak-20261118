@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# self-test for gpu-claim: free -> acquire -> conflict -> release -> stale reclaim
+set -uo pipefail
+CLAIM=/home/jamesontb/overnight/tools/gpu-claim
+pass=0; fail=0
+chk() { if [ "$2" = "$3" ]; then echo "PASS $1 ($2)"; pass=$((pass+1)); else echo "FAIL $1: got $2 want $3"; fail=$((fail+1)); fi; }
+
+# Never touch the production lock: a running measurement may hold it, and this
+# script starts with `release --force`. Use a scratch lock file.
+export GPU_CLAIM_FILE=$(mktemp -u "${TMPDIR:-/tmp}/gpu-claim-selftest.XXXXXX")
+trap 'rm -f "$GPU_CLAIM_FILE"' EXIT
+echo "scratch lock: $GPU_CLAIM_FILE"
+PROD="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/gpu-busy.claim"
+PROD_BEFORE=$(cat "$PROD" 2>/dev/null || echo absent)
+
+"$CLAIM" release --force >/dev/null 2>&1
+chk "free at start" "$("$CLAIM" status; echo rc=$?)" "$(printf 'free\nrc=0')"
+
+# live owner in its own session
+setsid sleep 400 >/dev/null 2>&1 &
+OWNER=$!
+sleep 1
+OUT=$("$CLAIM" acquire --pid "$OWNER" --note selftest); chk "acquire live" "$?" "0"
+chk "status held" "$("$CLAIM" status >/dev/null; echo rc=$?)" "rc=3"
+
+OUT2=$("$CLAIM" acquire --note loser 2>&1); chk "second acquire refused" "$?" "3"
+case "$OUT2" in *"held by pid=$OWNER"*) chk "refusal names owner" "ok" "ok" ;; *) chk "refusal names owner" "$OUT2" "held by pid=$OWNER" ;; esac
+
+"$CLAIM" release >/dev/null 2>&1; chk "wrong-owner release refused" "$?" "3"
+"$CLAIM" release --force >/dev/null; chk "forced release" "$?" "0"
+chk "free after release" "$("$CLAIM" status >/dev/null; echo rc=$?)" "rc=0"
+
+# stale reclaim: claim for a pid we then kill
+setsid sleep 400 >/dev/null 2>&1 &
+DEAD=$!
+sleep 1
+"$CLAIM" acquire --pid "$DEAD" --note doomed >/dev/null
+kill -9 "$DEAD" 2>/dev/null; wait "$DEAD" 2>/dev/null
+sleep 1
+chk "stale detected as free" "$("$CLAIM" status >/dev/null; echo rc=$?)" "rc=0"
+OUT3=$("$CLAIM" acquire --note newowner); chk "reclaim succeeds" "$?" "0"
+case "$OUT3" in *reclaimed*) chk "reclaim reported" ok ok ;; *) chk "reclaim reported" "$OUT3" "reclaimed" ;; esac
+"$CLAIM" release --force >/dev/null
+
+# `with` wrapper releases on command exit
+"$CLAIM" with --note wrapper /bin/true; chk "with runs cmd" "$?" "0"
+chk "with released" "$("$CLAIM" status >/dev/null; echo rc=$?)" "rc=0"
+
+# `with` refuses to run while held
+setsid sleep 400 >/dev/null 2>&1 &
+OWNER2=$!
+sleep 1
+"$CLAIM" acquire --pid "$OWNER2" --note blocker >/dev/null
+"$CLAIM" with --note blocked /bin/true >/dev/null 2>&1; chk "with refuses when held" "$?" "3"
+kill -9 "$OWNER2" 2>/dev/null
+"$CLAIM" release --force >/dev/null
+
+# `if-free`: a busy box is success, the command must not run
+setsid sleep 400 >/dev/null 2>&1 &
+OWNER3=$!
+sleep 1
+"$CLAIM" acquire --pid "$OWNER3" --note blocker3 >/dev/null
+MARK=$(mktemp -u "${TMPDIR:-/tmp}/if-free-marker.XXXXXX")
+OUT5=$("$CLAIM" if-free --note skipme /usr/bin/touch "$MARK"); rc=$?
+chk "if-free exits 0 when held" "$rc" "0"
+case "$OUT5" in *skipped*) chk "if-free reports skip" ok ok ;; *) chk "if-free reports skip" "$OUT5" "skipped" ;; esac
+chk "if-free did not run cmd" "$([ -e "$MARK" ] && echo ran || echo notrun)" "notrun"
+"$CLAIM" if-free >/dev/null 2>&1; chk "if-free needs a command" "$?" "4"
+kill -9 "$OWNER3" 2>/dev/null
+"$CLAIM" release --force >/dev/null
+"$CLAIM" if-free --note runme /usr/bin/touch "$MARK"; chk "if-free runs when free" "$([ -e "$MARK" ] && echo ran || echo notrun)" "ran"
+rm -f "$MARK"
+
+chk "production lock unchanged" "$(cat "$PROD" 2>/dev/null || echo absent)" "$PROD_BEFORE"
+
+echo "---"
+echo "passed=$pass failed=$fail"
+[ "$fail" -eq 0 ]

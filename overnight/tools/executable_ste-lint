@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""ste-lint — mechanical ASD-STE100 checks for human-facing docs.
+
+The linter covers the half of the standard a machine can see: sentence length,
+passive voice, compound tenses, banned modals, paragraph size, semicolons.
+It cannot see a word with two meanings or a buried condition. Read for those.
+
+Usage:
+    ste-lint FILE...            report and exit 1 on any error
+    ste-lint --all              report over ~/overnight/reports, exit 0
+    ste-lint --all --strict     make warnings fail too
+    ste-lint --strict FILE...   same, per file
+    ste-lint --warn FILE...     never exit non-zero (advisory pass)
+
+Severity codes:
+    SENT_LEN   sentence over 25 words            ERROR
+    SENT_LONG  sentence over 20 words            WARN
+    PASSIVE    "is <verb>ed by"                  ERROR
+    PERFECT    "has/have/had <participle>"       ERROR
+    THERE      "there is / there are"            ERROR
+    MODAL      should/would/may/might/could/shall ERROR
+    PARA_LEN   paragraph over 6 sentences        WARN
+    SEMICOLON  semicolon inside prose            WARN
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+MAX_DESC = 25
+MAX_INSTR = 20
+MAX_PARA_SENTENCES = 6
+
+FENCE = re.compile(r"^\s*(```|~~~)")
+COMMENT = re.compile(r"<!--.*?-->", re.S)
+INLINE_CODE = re.compile(r"`[^`]*`")
+URL = re.compile(r"https?://\S+")
+WIKILINK = re.compile(r"\[\[[^\]]*\]\]")
+MDLINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
+BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+ABBREV = re.compile(r"\b(?:e\.g|i\.e|etc|vs|cf|approx|No|Fig|Eq)\.", re.I)
+BOLD = re.compile(r"\*\*(.+?)\*\*|__(.+?)__", re.S)
+
+PASSIVE = re.compile(r"\b(?:is|are|was|were|be|been|being)\s+(?:\w+ly\s+)?\w+(?:ed|en)\s+by\b", re.I)
+PERFECT = re.compile(r"\b(?:has|have|had)\s+(?:been|not|already|just|never)\b|\b(?:has|have|had)\s+\w+(?:ed|en)\b", re.I)
+THERE = re.compile(r"\b(?:there|There)\s+(?:is|are|was|were)\b")
+MODAL = re.compile(r"\b(?:should|shouldn't|would|wouldn't|may|might|could|shall)\b", re.I)
+SENT_SPLIT = re.compile(r"(?<=[.!?])[\"')\]]*\s+(?=[A-Z0-9(\[\"'`])")
+
+
+def strip_markup(text: str) -> str:
+    text = COMMENT.sub(" ", text)
+    text = URL.sub(" ", text)
+    text = WIKILINK.sub(" ", text)
+    text = MDLINK.sub(r"\1", text)
+    text = BOLD.sub(lambda m: m.group(1) or m.group(2), text)
+    # Keep inline-code content: it is one word of the sentence, and dropping it
+    # merges the words on either side and breaks the split.
+    text = INLINE_CODE.sub(lambda m: m.group(0)[1:-1] or " ", text)
+    return text
+
+
+def blocks(path: Path) -> list[tuple[int, str]]:
+    """Return (start_line, prose_text) blocks, code and headings removed."""
+    out: list[tuple[int, str]] = []
+    lines = path.read_text(errors="replace").splitlines()
+    in_fence = False
+    in_front = False
+    buf: list[str] = []
+    start = 0
+
+    def flush() -> None:
+        nonlocal buf, start
+        if buf:
+            out.append((start, "\n".join(buf)))
+        buf = []
+
+    for idx, raw in enumerate(lines, 1):
+        if idx == 1 and raw.strip() == "---":
+            in_front = True
+            continue
+        if in_front:
+            if raw.strip() == "---":
+                in_front = False
+            continue
+        if FENCE.match(raw):
+            in_fence = not in_fence
+            flush()
+            continue
+        if in_fence:
+            continue
+        if not raw.strip() or raw.lstrip().startswith("|") or raw.strip() == "---":
+            flush()
+            continue
+        if HEADING.match(raw):
+            flush()
+            continue
+        if BULLET.match(raw):
+            flush()          # each list item is its own block, never merged
+        body = BULLET.sub("", raw, count=1)
+        if not buf:
+            start = idx
+        buf.append(body)
+    flush()
+    return out
+
+
+def sentences(text: str) -> list[tuple[int, str]]:
+    """Split a block into (char_offset, sentence)."""
+    text = ABBREV.sub(lambda m: m.group(0).replace(".", "\x00"), text)
+    parts: list[tuple[int, str]] = []
+    pos = 0
+    for m in SENT_SPLIT.finditer(text):
+        parts.append((pos, text[pos:m.start()]))
+        pos = m.end()
+    parts.append((pos, text[pos:]))
+    clean = []
+    for off, s in parts:
+        s = s.replace("\x00", ".").strip()
+        if s:
+            clean.append((off, s))
+    return clean
+
+
+def lint_text(path_label: str, text: str, base_line: int) -> list[tuple[str, str, str, int]]:
+    findings: list[tuple[str, str, str, int]] = []
+    text = strip_markup(text)
+    sents = sentences(text)
+    for off, sent in sents:
+        line = base_line + text[:off].count("\n")
+        words = len(sent.split())
+        if words > MAX_DESC:
+            findings.append((path_label, "ERROR", "SENT_LEN", line, f"{words}w: {clip(sent)}"))
+        elif words > MAX_INSTR:
+            findings.append((path_label, "WARN", "SENT_LONG", line, f"{words}w: {clip(sent)}"))
+        if PASSIVE.search(sent):
+            findings.append((path_label, "ERROR", "PASSIVE", line, clip(sent)))
+        if PERFECT.search(sent):
+            findings.append((path_label, "ERROR", "PERFECT", line, clip(sent)))
+        if THERE.search(sent):
+            findings.append((path_label, "ERROR", "THERE", line, clip(sent)))
+        m = MODAL.search(sent)
+        if m:
+            findings.append((path_label, "ERROR", "MODAL", line, f"'{m.group(0)}': {clip(sent)}"))
+        if ";" in sent:
+            findings.append((path_label, "WARN", "SEMICOLON", line, clip(sent)))
+    if len(sents) > MAX_PARA_SENTENCES:
+        findings.append((path_label, "WARN", "PARA_LEN", base_line,
+                         f"{len(sents)} sentences in one block"))
+    return findings
+
+
+def clip(s: str, n: int = 96) -> str:
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def lint_file(path: Path) -> list[tuple[str, str, str, int, str]]:
+    findings: list[tuple[str, str, str, int, str]] = []
+    for start_line, text in blocks(path):
+        for label, sev, code, line, msg in lint_text(str(path), text, start_line):
+            findings.append((label, sev, code, line, msg))
+    return findings
+
+
+def report(findings: list[tuple[str, str, str, int, str]], quiet: bool = False) -> tuple[int, int]:
+    errors = sum(1 for f in findings if f[1] == "ERROR")
+    warns = sum(1 for f in findings if f[1] == "WARN")
+    if not quiet:
+        for label, sev, code, line, msg in sorted(findings, key=lambda f: (f[0], f[3])):
+            print(f"{label}:{line}: {sev} {code} {msg}")
+    return errors, warns
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Mechanical ASD-STE100 checks for docs.")
+    ap.add_argument("paths", nargs="*", help="Markdown files to check")
+    ap.add_argument("--all", action="store_true", help="check ~/overnight/reports/*.md")
+    ap.add_argument("--strict", action="store_true", help="warnings fail too")
+    ap.add_argument("--warn", action="store_true", help="advisory: always exit 0")
+    ap.add_argument("--summary", action="store_true", help="one line per file")
+    args = ap.parse_args()
+
+    targets: list[Path] = [Path(p).expanduser() for p in args.paths]
+    if args.all:
+        targets = sorted((Path.home() / "overnight/reports").glob("*.md"))
+    if not targets:
+        ap.error("give a file path or --all")
+
+    total_err = total_warn = 0
+    files_with_err = 0
+    for path in targets:
+        if not path.is_file():
+            print(f"{path}: ERROR FILE_NOT_FOUND")
+            total_err += 1
+            continue
+        findings = lint_file(path)
+        err, warn = report(findings, quiet=args.summary)
+        total_err += err
+        total_warn += warn
+        files_with_err += 1 if err else 0
+        if args.summary:
+            print(f"{path.name}: {err} error(s), {warn} warning(s)")
+
+    print(f"\n{len(targets)} file(s): {total_err} error(s), {total_warn} warning(s) "
+          f"across {files_with_err} file(s) with errors.")
+    if args.warn or (args.all and not args.strict):
+        return 0                      # whole-corpus run is advisory: legacy docs predate STE
+    if total_err or (args.strict and total_warn):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

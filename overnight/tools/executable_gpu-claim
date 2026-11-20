@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# gpu-claim — claim GPU cards on this box. One holder per card, many holders per box.
+#
+# Any job that loads weights, captures features, trains, or benchmarks acquires the
+# cards it will use first. Everything else on the box (llama-swap, the honcho deriver,
+# gpu-claim-watch) treats a card as hands-off while it is claimed.
+#
+# Claims are per card: `--card card1` and `--card card2` can be held at the same time
+# by different owners. Omitting --card (or passing `all`) claims the whole box, which
+# conflicts with any card claim. The claim file stays a single file, so
+# ConditionPathExists=! drop-ins keep working unchanged.
+#
+# Atomicity: read-modify-write under flock, written via rename. Owner identity is
+# pid + /proc start time, so a reused pid cannot impersonate a holder. A dead owner's
+# line is pruned by the next operation — no daemon required.
+#
+#   gpu-claim acquire [--note TEXT] [--pid N] [--card CARD[,CARD]|all] [--kill-display]
+#                                       claim cards for this process (or pid N).
+#                                       Re-acquiring what you already hold is a no-op;
+#                                       narrowing your own set is allowed.
+#   gpu-claim release [--pid N] [--force]   drop this pid's claims (--force: all claims)
+#   gpu-claim status                    exit 0 free, exit 3 held; one line per holder
+#   gpu-claim cards                     prints claimed cards ("all" if box-wide),
+#                                       exit 0 free, exit 3 held
+#   gpu-claim with [--note TEXT] [--card C] CMD..
+#                                       acquire, run CMD, release on exit; exit 3 if held
+#   gpu-claim if-free [--note TEXT] [--card C] CMD..
+#                                       same, but a busy box is a SUCCESS: prints
+#                                       "skipped: ..." and exits 0 without running CMD.
+#
+# Exit codes: 0 ok/free/skipped, 3 held by another live owner, 4 usage error.
+
+set -uo pipefail
+
+RUNDIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+LOCK=${GPU_CLAIM_FILE:-$RUNDIR/gpu-busy.claim}
+MUTEX="${LOCK}.mutex"
+
+starttime_of() { awk '{print $22}' "/proc/$1/stat" 2>/dev/null; }
+
+owner_alive() {   # $1 pid, $2 starttime
+  local cur
+  [ -n "${1:-}" ] && [ -d "/proc/$1" ] || return 1
+  cur=$(starttime_of "$1")
+  [ -n "$cur" ] && [ "$cur" = "${2:-}" ]
+}
+
+die() { echo "gpu-claim: $*" >&2; exit 4; }
+
+# normalise a --card value into a canonical set: "all", or a sorted comma list
+norm_cards() {
+  local raw=${1:-all} c out=''
+  case "$raw" in ''|all|ALL|box) echo all; return 0 ;; esac
+  for c in ${raw//,/ }; do
+    case "$c" in card1|card2|card3|card4) ;; *) die "unknown card '$c' (card1..card4 or all)" ;; esac
+    case ",$out," in *",$c,"*) ;; *) out="${out:+$out,}$c" ;; esac
+  done
+  [ -n "$out" ] || { echo all; return 0; }
+  echo "$out" | tr ',' '\n' | sort | tr '\n' ' ' | sed 's/ *$//' | tr ' ' ','
+}
+
+overlaps() {      # $1,$2 canonical card sets -> 0 if they collide
+  local a=$1 b=$2 x
+  if [ "$a" = all ] || [ "$b" = all ]; then return 0; fi
+  for x in ${a//,/ }; do
+    case ",$b," in *",$x,"*) return 0 ;; esac
+  done
+  return 1
+}
+
+# ---- holder table (parallel arrays, loaded from and saved to $LOCK) ----
+P_PID=(); P_ST=(); P_TS=(); P_NOTE=(); P_CARDS=(); P_FLAGS=()
+
+load_holders() {  # prunes dead owners; returns 1 if the table ends up empty
+  P_PID=(); P_ST=(); P_TS=(); P_NOTE=(); P_CARDS=(); P_FLAGS=()
+  [ -e "$LOCK" ] || return 1
+  local pid st ts note cards flags
+  while IFS=$'\t' read -r pid st ts note cards flags; do
+    [ -n "${pid:-}" ] || continue
+    owner_alive "$pid" "$st" || continue          # drop corpses silently
+    ts=${ts:-0}
+    [ -n "${cards:-}" ] || cards=all
+    case "$cards" in all) ;; *) cards=$(norm_cards "$cards") ;; esac
+    P_PID+=("$pid"); P_ST+=("$st"); P_TS+=("$ts")
+    P_NOTE+=("${note:-}"); P_CARDS+=("$cards"); P_FLAGS+=("${flags:-}")
+  done < "$LOCK"
+  [ ${#P_PID[@]} -gt 0 ]
+}
+
+save_holders() {
+  local i tmp="$LOCK.tmp.$$"
+  : > "$tmp"
+  for i in "${!P_PID[@]}"; do
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "${P_PID[$i]}" "${P_ST[$i]}" "${P_TS[$i]}" "${P_NOTE[$i]}" "${P_CARDS[$i]}" "${P_FLAGS[$i]}" >> "$tmp"
+  done
+  if [ ${#P_PID[@]} -eq 0 ]; then rm -f "$LOCK" "$tmp"; else mv -f "$tmp" "$LOCK"; fi
+}
+
+locked() {        # run a function while holding the mutex
+  local fn=$1; shift
+  exec 9>>"$MUTEX" || die "cannot open mutex $MUTEX"
+  flock 9 || die "cannot lock $MUTEX"
+  "$fn" "$@"; local rc=$?
+  exec 9>&-
+  return "$rc"
+}
+
+index_of_pid() {
+  local i
+  for i in "${!P_PID[@]}"; do [ "${P_PID[$i]}" = "$1" ] && { echo "$i"; return 0; }; done
+  return 1
+}
+
+is_subset() {     # $1 candidate set, $2 held set -> 0 if every card of $1 is in $2
+  local x
+  for x in ${1//,/ }; do
+    case ",$2," in *",$x,"*) ;; *) return 1 ;; esac
+  done
+  return 0
+}
+
+# ---- commands ----
+cmd_status() {
+  load_holders || { echo "free"; return 0; }
+  local i now age
+  now=$(date +%s)
+  for i in "${!P_PID[@]}"; do
+    age=$(( now - ${P_TS[$i]:-0} ))
+    echo "held pid=${P_PID[$i]} age=${age}s note=${P_NOTE[$i]} cards=${P_CARDS[$i]}${P_FLAGS[$i]:+ flags=${P_FLAGS[$i]}}"
+  done
+  return 3
+}
+
+cmd_cards() {
+  load_holders || { echo "free"; return 0; }
+  local i out=''
+  for i in "${!P_PID[@]}"; do
+    if [ "${P_CARDS[$i]}" = all ]; then echo "all"; return 3; fi
+    out="${out:+$out }${P_CARDS[$i]//,/ }"
+  done
+  echo "$(echo "$out" | tr ' ' '\n' | sort -u | tr '\n' ' ' | sed 's/ *$//')"
+  return 3
+}
+
+_do_acquire() {
+  local note=$1 pid=$2 cards=$3 flags=$4
+  local st i idx conflicts=''
+  st=$(starttime_of "$pid"); [ -n "$st" ] || die "cannot read /proc/$pid/stat"
+
+  load_holders || true
+
+  if idx=$(index_of_pid "$pid"); then
+    local have=${P_CARDS[$idx]}
+    if [ "$have" = "$cards" ]; then
+      echo "acquired pid=$pid cards=$cards (already held)"
+      return 0
+    fi
+    if [ "$cards" = all ] || [ "$have" = all ] || is_subset "$cards" "$have"; then
+      P_CARDS[$idx]=$cards
+      [ -n "$note" ] && P_NOTE[$idx]=$note
+      [ -n "$flags" ] && P_FLAGS[$idx]=$flags
+      save_holders
+      echo "acquired pid=$pid cards=$cards (was $have)"
+      return 0
+    fi
+    echo "held by yourself pid=$pid cards=$have; widening to $cards needs a release first" >&2
+    return 3
+  fi
+
+  for i in "${!P_PID[@]}"; do
+    overlaps "$cards" "${P_CARDS[$i]}" || continue
+    conflicts+="pid=${P_PID[$i]}:cards=${P_CARDS[$i]}:note=${P_NOTE[$i]} "
+  done
+  if [ -n "$conflicts" ]; then
+    echo "held: $conflicts" >&2
+    return 3
+  fi
+
+  P_PID+=("$pid"); P_ST+=("$st"); P_TS+=("$(date +%s)")
+  P_NOTE+=("$note"); P_CARDS+=("$cards"); P_FLAGS+=("$flags")
+  save_holders
+  echo "acquired pid=$pid cards=$cards note=${note:-}${flags:+ flags=$flags}"
+  return 0
+}
+
+cmd_acquire() {
+  local note='' pid=$$ cards=all flags=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --note) note=${2:-}; shift 2 ;;
+      --pid)  pid=${2:-};  shift 2 ;;
+      --card|--cards) cards=${2:-all}; shift 2 ;;
+      --kill-display) flags="kill-display"; shift ;;
+      -*) die "unknown flag $1" ;;
+      *)  note="$*"; break ;;
+    esac
+  done
+  cards=$(norm_cards "$cards") || exit 4
+  [ -n "$cards" ] || die "empty card set"
+  locked _do_acquire "$note" "$pid" "$cards" "$flags"
+}
+
+_do_release() {
+  local pid=$1 force=$2
+  load_holders || { echo "free"; return 0; }
+  local i keep_pid=() keep_st=() keep_ts=() keep_note=() keep_cards=() keep_flags=() dropped=''
+  for i in "${!P_PID[@]}"; do
+    if [ "$force" -eq 1 ] || [ "${P_PID[$i]}" = "$pid" ]; then
+      dropped+="pid=${P_PID[$i]}(cards=${P_CARDS[$i]}) "
+      continue
+    fi
+    keep_pid+=("${P_PID[$i]}"); keep_st+=("${P_ST[$i]}"); keep_ts+=("${P_TS[$i]}")
+    keep_note+=("${P_NOTE[$i]}"); keep_cards+=("${P_CARDS[$i]}"); keep_flags+=("${P_FLAGS[$i]}")
+  done
+  if [ -z "$dropped" ]; then
+    echo "refusing: no claim by pid=$pid (use --force to clear all)" >&2
+    return 3
+  fi
+  P_PID=("${keep_pid[@]}"); P_ST=("${keep_st[@]}"); P_TS=("${keep_ts[@]}")
+  P_NOTE=("${keep_note[@]}"); P_CARDS=("${keep_cards[@]}"); P_FLAGS=("${keep_flags[@]}")
+  save_holders
+  echo "released $dropped"
+  return 0
+}
+
+cmd_release() {
+  local pid=$$ force=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --pid)   pid=${2:-}; shift 2 ;;
+      --force) force=1; shift ;;
+      *) die "unknown flag $1" ;;
+    esac
+  done
+  locked _do_release "$pid" "$force"
+}
+
+cmd_with() {
+  local note='' onheld=fail cards=all
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --note)    note=${2:-}; shift 2 ;;
+      --if-free) onheld=skip; shift ;;
+      --card|--cards) cards=${2:-all}; shift 2 ;;
+      --) shift; break ;;
+      *) break ;;
+    esac
+  done
+  [ $# -gt 0 ] || die "with: no command"
+  local err rc
+  err=$(cmd_acquire --pid $$ --note "${note:-$*}" --card "$cards" 2>&1 >/dev/null); rc=$?
+  if [ "$rc" -eq 3 ]; then
+    local cmdline; cmdline=$(printf '%q ' "$@")
+    if [ "$onheld" = skip ]; then
+      echo "skipped: $err — not running: $cmdline"
+      return 0
+    fi
+    echo "gpu-busy: $err — not running: $cmdline" >&2
+    return 3
+  fi
+  [ "$rc" -eq 0 ] || { echo "${err:-gpu-claim: acquire failed rc=$rc}" >&2; return "$rc"; }
+  trap 'cmd_release --pid '"$$"' >/dev/null 2>&1 || true' EXIT INT TERM
+  "$@"
+}
+
+case "${1:-status}" in
+  status)  shift; cmd_status ;;
+  cards)   shift; cmd_cards ;;
+  acquire) shift; cmd_acquire "$@" ;;
+  release) shift; cmd_release "$@" ;;
+  with)    shift; cmd_with "$@" ;;
+  if-free) shift; cmd_with --if-free "$@" ;;
+  ""|help|-h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown command '$1' (status|cards|acquire|release|with|if-free)" ;;
+esac

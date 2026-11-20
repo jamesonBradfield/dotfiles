@@ -1,0 +1,218 @@
+/* annot.css - text-anchored notes for runbook docs. Theme-neutral: uses system
+   colours for surfaces so it stays readable in light and dark themes. */
+:root { color-scheme: light dark; }
+
+mark.anno-mark {
+  background: rgba(255, 196, 0, 0.30);
+  border-bottom: 2px solid rgba(230, 160, 0, 0.85);
+  color: inherit;
+  border-radius: 2px;
+  cursor: pointer;
+  padding: 0 1px;
+}
+mark.anno-mark:hover { background: rgba(255, 196, 0, 0.52); }
+
+.anno-btn {
+  position: absolute;
+  z-index: 9000;
+  font: 12px/1.6 system-ui, sans-serif;
+  padding: 3px 9px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  border-radius: 6px;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+.anno-btn:hover { border-color: rgba(230, 160, 0, 0.9); }
+
+.anno-panel {
+  position: absolute;
+  z-index: 9100;
+  width: 320px;
+  padding: 10px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  border-radius: 8px;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  font: 13px/1.5 system-ui, sans-serif;
+}
+.anno-hd {
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  opacity: 0.75;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.anno-quote {
+  max-height: 84px;
+  overflow: auto;
+  font-size: 12px;
+  font-style: italic;
+  opacity: 0.8;
+  border-left: 3px solid rgba(230, 160, 0, 0.8);
+  padding: 2px 0 2px 8px;
+  margin-bottom: 8px;
+  white-space: pre-wrap;
+}
+.anno-panel textarea,
+.anno-panel input {
+  width: 100%;
+  box-sizing: border-box;
+  font: 13px/1.45 system-ui, sans-serif;
+  color: inherit;
+  background: rgba(128, 128, 128, 0.10);
+  border: 1px solid rgba(128, 128, 128, 0.40);
+  border-radius: 5px;
+  padding: 6px;
+  margin-bottom: 6px;
+  resize: vertical;
+}
+.anno-actions { display: flex; gap: 6px; }
+.anno-actions button {
+  font: 12px/1.5 system-ui, sans-serif;
+  padding: 4px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  background: Canvas;
+  color: CanvasText;
+  cursor: pointer;
+}
+.anno-actions .anno-save { border-color: rgba(230, 160, 0, 0.9); font-weight: 600; }
+.anno-actions .anno-del { color: #c0392b; }
+
+.anno-drawer {
+  position: fixed;
+  right: 0;
+  top: 64px;
+  bottom: 0;
+  width: 0;
+  overflow: hidden auto;
+  z-index: 8800;
+  background: Canvas;
+  color: CanvasText;
+  border-left: 1px solid rgba(128, 128, 128, 0.35);
+  transition: width 0.14s ease;
+  font: 12px/1.5 system-ui, sans-serif;
+}
+.anno-drawer.open { width: 272px; padding: 10px; box-sizing: border-box; }
+.anno-drawer .anno-x {
+  border: 0; background: none; color: inherit; cursor: pointer;
+  font-size: 16px; line-height: 1; opacity: 0.6;
+}
+.anno-card {
+  border: 1px solid rgba(128, 128, 128, 0.30);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+.anno-card:hover { border-color: rgba(230, 160, 0, 0.8); }
+.anno-cq { font-style: italic; opacity: 0.75; margin-bottom: 4px; }
+.anno-cn { white-space: pre-wrap; }
+.anno-del2 {
+  margin-top: 4px;
+  border: 0; background: none; cursor: pointer;
+  color: #c0392b; font-size: 11px; padding: 0;
+}
+.anno-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 9200;
+  padding: 6px 14px;
+  border-radius: 6px;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid rgba(128, 128, 128, 0.5);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.3);
+  font: 12px/1.5 system-ui, sans-serif;
+  opacity: 1;
+  transition: opacity 0.5s ease;
+}
+.anno-toast.out { opacity: 0; }
+
+@media (max-width: 820px) {
+  .anno-drawer.open { width: 100%; }
+  .anno-panel { width: calc(100vw - 24px); }
+}
+
+/* ---- /annot review page ---- */
+.anno-meta { opacity: 0.7; font-size: 12px; margin: 0 0 12px; }
+.anno-row {
+  border-left: 3px solid rgba(230, 160, 0, 0.55);
+  padding: 6px 0 6px 12px;
+  margin-bottom: 14px;
+}
+.anno-row-hd { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.anno-row-hd a { font-weight: 600; }
+.anno-when { font-size: 11px; opacity: 0.6; }
+.anno-stale {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #c0392b;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 0 4px;
+}
+.anno-row blockquote {
+  margin: 4px 0;
+  font-style: italic;
+  opacity: 0.8;
+  font-size: 12px;
+}
+.anno-note-body { white-space: pre-wrap; }
+.anno-tagrow { margin-top: 4px; }
+
+/* ---- shared annotation client (annot.js) ------------------------------- */
+.anno-canvas { background: transparent; }
+body.anno-inking { -webkit-user-select: none; user-select: none; }
+body.anno-inking .anno-inking-allow { -webkit-user-select: text; user-select: text; }
+
+mark.anno-yellow { background: rgba(255, 224, 102, 0.38); border-bottom: 2px solid #d4a017; }
+mark.anno-green  { background: rgba(140, 233, 154, 0.34); border-bottom: 2px solid #2f9e44; }
+mark.anno-blue   { background: rgba(142, 203, 255, 0.34); border-bottom: 2px solid #1c7ed6; }
+mark.anno-pink   { background: rgba(255, 168, 197, 0.36); border-bottom: 2px solid #d6336c; }
+mark[class*="anno-"] { color: inherit; border-radius: 2px; cursor: pointer; padding: 0 1px; }
+
+.anno-row { border-bottom: 1px solid #21262d; padding: 8px 0; }
+.anno-row-hd { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8b949e; }
+.anno-chip { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.anno-chip.anno-yellow { background: #ffe066; }
+.anno-chip.anno-green  { background: #8ce99a; }
+.anno-chip.anno-blue   { background: #8ecbff; }
+.anno-chip.anno-pink   { background: #ffa8c5; }
+.anno-kind { text-transform: uppercase; letter-spacing: .04em; }
+.anno-when { margin-left: auto; opacity: .8; }
+.anno-stale { color: #f0a020; border: 1px solid #f0a02066; border-radius: 4px; padding: 0 4px; }
+.anno-quote { font-size: 12px; font-style: italic; opacity: .85; margin: 4px 0 2px 16px;
+  border-left: 3px solid rgba(230, 160, 0, .7); padding-left: 8px; }
+.anno-note { font-size: 13px; margin: 2px 0 4px 16px; white-space: pre-wrap; }
+.anno-acts { display: flex; gap: 6px; margin-left: 16px; }
+.anno-mini { font: 11px system-ui, sans-serif; padding: 2px 8px; border-radius: 5px;
+  border: 1px solid #30363d; background: #21262d; color: #e6edf3; cursor: pointer; }
+.anno-mini--del:hover { border-color: #f85149; color: #ff7b72; }
+.anno-empty { opacity: .6; font-size: 12px; }
+
+/* Pen mode. No touch-action rule here on purpose: a permanent touch-action:none
+ * blocks native finger scrolling and pinching, so the page felt dead in pen
+ * mode. The client holds a touch-action lock on <html> for the duration of a
+ * single stroke and releases it on pointerup, and the pen itself calls
+ * preventDefault, so ink never scrolls the page while touch stays native. */
+body.anno-pen #view-pane, body.anno-pen .rb-doc {
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Panels keep their own selection and scrolling. */
+body.anno-pen .anno-panel, body.anno-pen .anno-panel *,
+body.anno-pen #anno-drawer, body.anno-pen #anno-drawer * {
+  touch-action: auto;
+  -webkit-user-select: text;
+  user-select: text;
+}

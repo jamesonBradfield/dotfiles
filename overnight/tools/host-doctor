@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# host-doctor — deterministic checks for this box, the class of defect a repo's lint cannot see.
+# Read-only. Exit 0 clean, 1 findings, 2 error.
+#   host-doctor            human output
+#   host-doctor --quiet    one line per finding only
+V=0
+fail() { V=1; echo "FAIL  $*"; }
+warn() { echo "WARN  $*"; }
+ok()   { [ "${QUIET:-0}" = 1 ] || echo "ok    $*"; }
+[ "${1:-}" = "--quiet" ] && QUIET=1
+
+# 1. exactly one fan daemon. two writers fight and the last one wins at random.
+fe=$(systemctl is-enabled fancontrol 2>/dev/null || true)
+fa=$(systemctl is-active  fancontrol 2>/dev/null || true)
+ce=$(systemctl is-enabled coolercontrold 2>/dev/null || true)
+ca=$(systemctl is-active  coolercontrold 2>/dev/null || true)
+if [ "$fa" = active ] && [ "$ca" = active ]; then
+  fail "two fan daemons active: fancontrol + coolercontrold (they overwrite each other)"
+elif [ "$fa" = active ]; then ok "fan writer: fancontrol"
+elif [ "$ca" = active ]; then ok "fan writer: coolercontrold (${ce})"
+else warn "no fan daemon active — channels run whatever the BIOS curve set"
+fi
+
+# 2. fans actually moving while the CPU is warm
+NCT=/sys/class/hwmon/hwmon3
+if [ -r "$NCT/pwm1" ]; then
+  t=$(awk -F'[+.]' '/Tctl/{print $2; exit}' <(sensors 2>/dev/null))
+  p=$(cat "$NCT/pwm1")
+  if [ -n "${t:-}" ] && [ "$t" -gt 60 ] && [ "$p" -lt 40 ]; then
+    fail "cpu ${t}C but pwm1=${p}/255 — fans are not tracking load"
+  else ok "cpu ${t:-?}C pwm1=${p}/255"
+  fi
+else
+  warn "no nct hwmon at $NCT"
+fi
+
+# 3. gpu claim: holder pid must be alive AND match its recorded starttime
+CLAIM=/run/user/1000/gpu-busy.claim
+if [ -f "$CLAIM" ]; then
+  read -r pid st _ < "$CLAIM"
+  if [ ! -d "/proc/$pid" ]; then
+    fail "claim held by dead pid $pid ($CLAIM)"
+  else
+    now=$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null)
+    [ "$now" = "$st" ] && ok "claim pid $pid alive" || fail "claim pid $pid starttime mismatch (pid reuse)"
+  fi
+else ok "gpu claim free"; fi
+
+# 4. llama-server listeners that no process owns
+for p in 5994 5995 5996 5997 5998 6011 6016 6017 6020 6021 6022; do
+  ss -ltn 2>/dev/null | grep -q ":$p " || continue
+  ps -eo args | grep -q "[l]lama-server.*$p" || fail "port $p listening with no llama-server (stale socket)"
+done
+
+# 5. anything spawning llama-server outside the claim
+spawned=$(ps -eo args | grep -c '[l]lama-server')
+[ "$spawned" -gt 0 ] && [ ! -f "$CLAIM" ] && warn "$spawned llama-server process(es) running with no claim held"
+
+# 6. tmpfs bloat
+big=$(find /tmp -maxdepth 1 -type f -size +500M -printf '%s %p\n' 2>/dev/null | sort -rn | head -3)
+[ -n "$big" ] && warn "large files in tmpfs: $(printf '%s ' $(echo "$big" | awk '{printf "%.1fG:%s ", $1/1073741824, $2}'))"
+
+# 7. volume headroom
+u=$(df --output=pcent /mnt/newvolume 2>/dev/null | tail -1 | tr -dc 0-9)
+[ -n "${u:-}" ] && { [ "$u" -ge 92 ] && fail "/mnt/newvolume ${u}% used" || ok "/mnt/newvolume ${u}% used"; }
+
+exit $V

@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# gpu-claim — single-writer claim on this box's GPUs.
+#
+# Any job that loads weights, captures features, trains, or benchmarks acquires
+# the claim first. Everything else on the box (llama-swap, the honcho deriver)
+# treats the claim file's existence as "hands off the cards".
+#
+# The claim is atomic (hard link), owner-identified (pid + /proc start time, so
+# a reused pid cannot impersonate), and self-healing (a dead owner is reclaimed
+# by the next acquire). No daemon required to hold it.
+#
+#   gpu-claim acquire [--note TEXT] [--pid N] [--card CARD[,CARD]] [--kill-display]
+#                                       claim for this process (or pid N).
+#                                       --card limits the claim to named cards (card1/card2/all;
+#                                       default: the whole box).
+#                                       --kill-display declares that the display card may be
+#                                       filled to its emergency floor -- dfl-sentinel reads this
+#                                       and drops that card's VRAM floor from 1050 MiB to 128 MiB
+#                                       instead of alarming. Only set it when nobody is on the
+#                                       desktop; the sentinel logs a conflict if a graphical
+#                                       session appears while the flag is held.
+#   gpu-claim release [--pid N] [--force]
+#   gpu-claim status                    exit 0 free, exit 3 held
+#   gpu-claim with [--note TEXT] CMD..  acquire, run CMD, release on exit; exit 3 if held
+#   gpu-claim if-free [--note TEXT] CMD..  same, but a busy box is a SUCCESS: prints
+#                                       "skipped: ..." and exits 0 without running CMD.
+#                                       Use in cron jobs so a correct skip does not
+#                                       count as a failure.
+#
+# Exit codes: 0 ok/free/skipped, 3 held by another live owner, 4 usage error.
+
+set -uo pipefail
+
+RUNDIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+LOCK=${GPU_CLAIM_FILE:-$RUNDIR/gpu-busy.claim}
+
+starttime_of() {  # field 22 of /proc/<pid>/stat; safe with spaces in comm
+  awk '{print $22}' "/proc/$1/stat" 2>/dev/null
+}
+
+owner_alive() {   # $1 pid, $2 starttime
+  local cur
+  [ -n "${1:-}" ] && [ -d "/proc/$1" ] || return 1
+  cur=$(starttime_of "$1")
+  [ -n "$cur" ] && [ "$cur" = "${2:-}" ]
+}
+
+read_holder() {   # sets H_PID H_ST H_TS H_NOTE H_CARDS H_FLAGS
+  H_PID='' H_ST='' H_TS='' H_NOTE='' H_CARDS='' H_FLAGS=''
+  [ -e "$LOCK" ] || return 1
+  IFS=$'\t' read -r H_PID H_ST H_TS H_NOTE H_CARDS H_FLAGS < "$LOCK" || true
+  [ -n "$H_PID" ]
+}
+
+die() { echo "gpu-claim: $*" >&2; exit 4; }
+
+cmd_status() {
+  if ! read_holder; then
+    echo "free"
+    return 0
+  fi
+  if owner_alive "$H_PID" "$H_ST"; then
+    local age=$(( $(date +%s) - ${H_TS:-0} ))
+    echo "held pid=$H_PID age=${age}s note=${H_NOTE:-}${H_CARDS:+ cards=$H_CARDS}${H_FLAGS:+ flags=$H_FLAGS}"
+    return 3
+  fi
+  echo "stale pid=$H_PID (owner gone) note=${H_NOTE:-}"
+  return 0
+}
+
+cmd_acquire() {
+  local note='' pid=$$ cards='' flags=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --note) note=${2:-}; shift 2 ;;
+      --pid)  pid=${2:-};  shift 2 ;;
+      --card) cards=${2:-}; shift 2 ;;
+      --kill-display) flags="kill-display"; shift ;;
+      -*) die "unknown flag $1" ;;
+      *)  note="$*"; break ;;
+    esac
+  done
+  local st; st=$(starttime_of "$pid")
+  [ -n "$st" ] || die "cannot read /proc/$pid/stat"
+
+  local tmp="$LOCK.$$.$RANDOM"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$pid" "$st" "$(date +%s)" "$note" "$cards" "$flags" > "$tmp"
+
+  if ln "$tmp" "$LOCK" 2>/dev/null; then
+    rm -f "$tmp"
+    echo "acquired pid=$pid note=${note:-}${cards:+ cards=$cards}${flags:+ flags=$flags}"
+    return 0
+  fi
+  rm -f "$tmp"
+
+  # someone holds it — live, or a corpse we are allowed to clear
+  if read_holder && ! owner_alive "$H_PID" "$H_ST"; then
+    local dead="$H_PID"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$pid" "$st" "$(date +%s)" "${note:-reclaimed}" "$cards" "$flags" > "$LOCK.new.$$"
+    if mv -f "$LOCK.new.$$" "$LOCK" 2>/dev/null; then
+      echo "reclaimed from dead pid=$dead; acquired pid=$pid note=${note:-}"
+      return 0
+    fi
+    rm -f "$LOCK.new.$$"
+  fi
+  read_holder
+  echo "held by pid=$H_PID since $(date -d "@${H_TS:-0}" '+%Y-%m-%d %H:%M:%S') note=${H_NOTE:-}" >&2
+  exit 3
+}
+
+cmd_release() {
+  local pid=$$ force=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --pid)   pid=${2:-}; shift 2 ;;
+      --force) force=1; shift ;;
+      *) die "unknown flag $1" ;;
+    esac
+  done
+  read_holder || { echo "free"; return 0; }
+  if [ "$force" -eq 1 ] || [ "$H_PID" = "$pid" ] || ! owner_alive "$H_PID" "$H_ST"; then
+    rm -f "$LOCK"
+    echo "released pid=$H_PID"
+    return 0
+  fi
+  echo "refusing: claim owned by pid=$H_PID, this is $pid (use --force)" >&2
+  exit 3
+}
+
+cmd_with() {
+  local note='' onheld=fail
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --note)    note=${2:-}; shift 2 ;;
+      --if-free) onheld=skip; shift ;;
+      --) shift; break ;;
+      *) break ;;
+    esac
+  done
+  [ $# -gt 0 ] || die "with: no command"
+  local err rc
+  err=$(GPU_CLAIM_FILE=$LOCK cmd_acquire --pid $$ --note "${note:-$*}" 2>&1 >/dev/null); rc=$?
+  if [ "$rc" -eq 3 ]; then
+    read_holder
+    local cmdline; cmdline=$(printf '%q ' "$@")
+    if [ "$onheld" = skip ]; then
+      echo "skipped: gpu held by pid=$H_PID age=$(( $(date +%s) - ${H_TS:-0} ))s note=${H_NOTE:-} — not running: $cmdline"
+      return 0
+    fi
+    echo "gpu-busy: pid=$H_PID note=${H_NOTE:-} — not running: $cmdline" >&2
+    return 3
+  fi
+  [ "$rc" -eq 0 ] || { echo "${err:-gpu-claim: acquire failed rc=$rc}" >&2; return "$rc"; }
+  trap 'GPU_CLAIM_FILE='"$LOCK"' cmd_release --pid '"$$"' >/dev/null 2>&1 || true' EXIT INT TERM
+  "$@"
+}
+
+case "${1:-status}" in
+  status)  shift; cmd_status ;;
+  acquire) shift; cmd_acquire "$@" ;;
+  release) shift; cmd_release "$@" ;;
+  with)    shift; cmd_with "$@" ;;
+  if-free) shift; cmd_with --if-free "$@" ;;
+  -h|--help|help) sed -n '2,21p' "$0" | sed 's/^# \?//' ;;
+  *) die "unknown command $1 (status|acquire|release|with|if-free)" ;;
+esac

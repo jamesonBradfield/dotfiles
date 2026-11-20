@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Mechanical checks for the Hermes skill corpus.
+
+A skill is retrieved by its description alone, so a broken description is a
+skill that never fires. A duplicate name is a skill that cannot be loaded at
+all. Both are checkable without judgement, which is what this file does.
+
+Checks:
+  NAME_DUP     two SKILL.md files share a name (skill_view cannot load either)
+  FM_MISSING   no name or no description in frontmatter
+  DESC_LEN     description longer than 60 characters
+  DESC_SHAPE   description does not open with a trigger phrase
+  BLOCKED_EAGER  broad trigger that will fire on unrelated work
+  REF_BROKEN   a references/ or scripts/ path named in the body is absent
+  DIR_DUP      two directories share a base name (same skill imported twice)
+  SEDIMENT     SKILL.md over the size budget (layer, do not append)
+
+Hidden directories (`.archive/`) are skipped unless --include-archive is given.
+
+Usage:
+  skills-lint [ROOT ...] [--fail-on NAME_DUP,FM_MISSING] [--json] [--quiet]
+
+Exit 1 when a --fail-on code is present.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+DEFAULT_ROOT = os.path.expanduser("~/.config/hermes/skills")
+DESC_MAX = 60
+SIZE_WARN = 40_000
+TRIGGER_WORDS = ("use when", "use for", "use before", "use after", "use if")
+PATH_RE = re.compile(r"`((?:references|scripts|templates|assets)/[A-Za-z0-9._/-]+)`")
+
+
+def parse_frontmatter(text: str) -> dict:
+    if not text.startswith("---"):
+        return {}
+    end = text.find("\n---", 3)
+    if end < 0:
+        return {}
+    out = {}
+    for line in text[3:end].splitlines():
+        m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", line)
+        if not m:
+            continue
+        k, v = m.group(1), m.group(2).strip()
+        if v[:1] in "\"'" and v[-1:] == v[:1] and len(v) > 1:
+            v = v[1:-1]
+        out[k] = v
+    return out
+
+
+SKILL_DIRS: list[Path] = []
+
+
+def check_file(p: Path) -> list[dict]:
+    text = p.read_text(encoding="utf-8", errors="replace")
+    fm = parse_frontmatter(text)
+    found = []
+
+    def add(code, detail):
+        found.append({"code": code, "path": str(p), "detail": detail})
+
+    name = fm.get("name", "")
+    desc = fm.get("description", "")
+    if not name or not desc:
+        add("FM_MISSING", f"name={name!r} description={desc[:40]!r}")
+    if desc and len(desc) > DESC_MAX:
+        add("DESC_LEN", f"{len(desc)} chars: {desc[:70]}")
+    if desc:
+        low = desc.lower().lstrip("\"'")
+        if not low.startswith(TRIGGER_WORDS):
+            add("DESC_SHAPE", desc[:70])
+        if re.match(r"^(helps?|assists?|aids?|enables?|allows?)\b", low):
+            add("BLOCKED_EAGER", desc[:70])
+
+    for rel in sorted(set(PATH_RE.findall(text))):
+        if (p.parent / rel).exists():
+            continue
+        # A body may point at another skill's reference ("`references/x.md` in
+        # `other-skill`"). Resolve the path against every skill directory before
+        # calling it broken.
+        if any(d.joinpath(rel).exists() for d in SKILL_DIRS):
+            continue
+        add("REF_BROKEN", rel)
+    if len(text) > SIZE_WARN:
+        add("SEDIMENT", f"{len(text)} chars, {text.count(chr(10)) + 1} lines")
+    return found
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Mechanical checks for a skill corpus.")
+    ap.add_argument("roots", nargs="*", default=None)
+    ap.add_argument("--fail-on", default="NAME_DUP,FM_MISSING",
+                    help="comma-separated codes that set exit 1")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--quiet", action="store_true", help="counts only")
+    ap.add_argument("--include-archive", action="store_true",
+                    help="also check hidden directories such as .archive/")
+    args = ap.parse_args(argv)
+
+    roots = args.roots or [DEFAULT_ROOT]
+    files = []
+    for r in roots:
+        root = Path(r).expanduser()
+        # os.walk follows symlinked skill directories; Path.glob("**") does not,
+        # and a symlinked skill is exactly how one skill ends up with two paths.
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+            if not args.include_archive:
+                dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            if "SKILL.md" in filenames:
+                files.append(Path(dirpath) / "SKILL.md")
+    files.sort()
+    if not files:
+        print("no SKILL.md found", file=sys.stderr)
+        return 4
+
+    SKILL_DIRS[:] = sorted({p.parent for p in files})
+    findings = []
+    by_name: dict[str, list[str]] = {}
+    for p in files:
+        fm = parse_frontmatter(p.read_text(encoding="utf-8", errors="replace"))
+        n = fm.get("name") or p.parent.name
+        by_name.setdefault(n, []).append(str(p.parent))
+        findings.extend(check_file(p))
+    by_dir: dict[str, list[str]] = {}
+    for p in files:
+        by_dir.setdefault(p.parent.name, []).append(str(p.parent))
+    for n, dirs in by_name.items():
+        if len(dirs) > 1:
+            findings.append({"code": "NAME_DUP", "path": ",".join(dirs),
+                             "detail": f"name {n} defined {len(dirs)} times"})
+    for n, dirs in by_dir.items():
+        if len(dirs) > 1:
+            findings.append({"code": "DIR_DUP", "path": ",".join(dirs),
+                             "detail": f"dir {n} used {len(dirs)} times"})
+
+    counts: dict[str, int] = {}
+    for f in findings:
+        counts[f["code"]] = counts.get(f["code"], 0) + 1
+
+    if args.json:
+        json.dump({"skills": len(files), "counts": counts, "findings": findings},
+                  sys.stdout, indent=2)
+        sys.stdout.write("\n")
+    else:
+        if not args.quiet:
+            for f in sorted(findings, key=lambda x: (x["code"], x["path"])):
+                rel = f["path"].replace(DEFAULT_ROOT + "/", "")
+                print(f"{f['code']:13s} {rel}\n              {f['detail']}")
+        print(f"\n{len(files)} skills, {len(findings)} findings: {dict(sorted(counts.items()))}")
+
+    fail = {c.strip() for c in args.fail_on.split(",") if c.strip()}
+    return 1 if fail & set(counts) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""probe-gate — refuse to quote a number from a run that was not measured properly.
+
+    probe-gate results/<run>/<arm>.jsonl --expect 413 [--ref results/<run2>/<arm2>.jsonl]
+               [--pair results/<run3>/<arm3>.jsonl] [--closure-v1]
+
+Exit 0 = the file is a valid measurement of the pinned probe set.
+Exit 1 = do not quote any number from it; the reason is printed.
+
+Checks, each a hard failure:
+  1. row count == --expect (default 413)
+  2. no duplicate 'i'; id set identical to --ref when given
+  3. run_<arm>.json exists next to the file, parses as JSON (not JSONL), and
+     carries device, model, ctx, n_predict and sampling
+  4. no transport-failure rows (n_gen == 0 and empty text) — these are the
+     TimeoutError corpses that made a dead server look like a result
+  5. stored `closed` agrees with an independent recomputation from `text`
+  6. --pair arm used the same device as this one (cross-card pairing is invalid)
+
+Closure rule (v2, default): text contains the close marker, has non-empty answer
+text after it, and the row did not hit the budget. --closure-v1 accepts the old
+marker-only rule so historical files can be diffed, never quoted.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+
+CLOSE_MARKERS = ("</think>", "</think\n>")
+WALL_N_GEN_FALLBACK = 2048
+
+
+def load_jsonl(path):
+    rows, bad = [], 0
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                bad += 1
+    return rows, bad
+
+
+def answer_after_close(text):
+    for m in CLOSE_MARKERS:
+        p = text.find(m)
+        if p >= 0:
+            return text[p + len(m):].strip()
+    return None
+
+
+def answered(row):
+    """Stored 'closed' means: the reply carries a close marker and a non-empty answer.
+
+    It does NOT mean the model stopped — 'hit_budget' is the separate field for that.
+    14 of the 47 ORPO budget hits still answered. Report both, never merge them.
+    """
+    ans = answer_after_close(row.get("text") or "")
+    return bool(ans)
+
+
+def run_meta(jsonl_path):
+    d = os.path.dirname(os.path.abspath(jsonl_path))
+    arm = os.path.basename(jsonl_path)
+    arm = arm[:-6] if arm.endswith(".jsonl") else arm
+    cand = os.path.join(d, f"run_{arm}.json")
+    if not os.path.exists(cand):
+        return None, cand, "missing"
+    try:
+        return json.load(open(cand, encoding="utf-8")), cand, "ok"
+    except json.JSONDecodeError as e:
+        return None, cand, f"not JSON: {e}"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("jsonl")
+    ap.add_argument("--expect", type=int, default=413)
+    ap.add_argument("--ref")
+    ap.add_argument("--pair")
+    ap.add_argument("--closure-v1", action="store_true")
+    args = ap.parse_args()
+
+    fails, warns = [], []
+    rows, bad_lines = load_jsonl(args.jsonl)
+    if bad_lines:
+        fails.append(f"{bad_lines} unparseable line(s)")
+
+    if len(rows) != args.expect:
+        fails.append(f"row count {len(rows)} != expected {args.expect}")
+
+    ids = [r.get("i") for r in rows]
+    if len(set(ids)) != len(ids):
+        dup = len(ids) - len(set(ids))
+        fails.append(f"{dup} duplicate 'i' value(s) — rows replayed or appended")
+
+    if args.ref:
+        ref, _ = load_jsonl(args.ref)
+        rid = {r.get("i") for r in ref}
+        missing, extra = rid - set(ids), set(ids) - rid
+        if missing or extra:
+            fails.append(
+                f"id set differs from ref: {len(missing)} missing, {len(extra)} extra"
+            )
+
+    meta, meta_path, status = run_meta(args.jsonl)
+    if status != "ok":
+        fails.append(f"{os.path.basename(meta_path)} {status}")
+    else:
+        for k in ("device", "model", "ctx", "n_predict"):
+            if meta.get(k) in (None, ""):
+                fails.append(f"run json missing '{k}'")
+        if not any(k in meta for k in ("sampling", "temp", "temperature")):
+            fails.append("run json missing sampling params")
+
+    n_pred = (meta or {}).get("n_predict") or WALL_N_GEN_FALLBACK
+    dead = [r for r in rows if (r.get("n_gen") or 0) == 0 and not (r.get("text") or "").strip()]
+    if dead:
+        fails.append(f"{len(dead)} transport-failure row(s) (n_gen=0, empty text)")
+
+    if args.closure_v1:
+        mism = [
+            r for r in rows
+            if bool(r.get("closed")) != any(m in (r.get("text") or "") for m in CLOSE_MARKERS)
+        ]
+    else:
+        mism = [r for r in rows if bool(r.get("closed")) != answered(r)]
+    if mism:
+        fails.append(
+            f"{len(mism)} row(s) where stored 'closed' disagrees with recomputation "
+            f"(first i={mism[0].get('i')})"
+        )
+
+    if args.pair:
+        pmeta, ppath, pstatus = run_meta(args.pair)
+        if pstatus != "ok":
+            warns.append(f"pair run json {pstatus}")
+        elif meta and pmeta.get("device") != meta.get("device"):
+            fails.append(
+                f"cross-device pairing: {meta.get('device')} vs {pmeta.get('device')}"
+            )
+
+    walls = sum(1 for r in rows if (r.get("n_gen") or 0) >= n_pred)
+    closed = sum(1 for r in rows if bool(r.get("closed")))
+    paused = closed - sum(
+        1 for r in rows if bool(r.get("closed")) and not r.get("hit_budget")
+    )
+    budget = sum(1 for r in rows if r.get("hit_budget"))
+    eos = sum(1 for r in rows if r.get("stopped_eos"))
+    med = sorted((r.get("n_gen") or 0) for r in rows)
+    median = med[len(med) // 2] if med else 0
+
+    print(f"file       {args.jsonl}")
+    print(f"device     {(meta or {}).get('device')}   model {(meta or {}).get('model')}")
+    print(f"n {len(rows)}  n_predict {n_pred}  median n_gen {median}")
+    print(f"answered   {closed} ({closed/max(len(rows),1)*100:.1f}%)  "
+          f"stopped {closed-paused} ({(closed-paused)/max(len(rows),1)*100:.1f}%)  "
+          f"answered-but-ran-to-cap {paused}")
+    print(f"budget {budget}  walls(n_gen>=cap) {walls}  eos {eos}")
+    for w in warns:
+        print(f"WARN      {w}")
+    if fails:
+        for f in fails:
+            print(f"FAIL      {f}")
+        print("VERDICT   invalid measurement — do not quote")
+        return 1
+    print("VERDICT   valid measurement")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
