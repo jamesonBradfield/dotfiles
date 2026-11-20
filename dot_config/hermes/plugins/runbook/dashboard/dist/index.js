@@ -293,6 +293,10 @@
     // sidebar before the first document. Collapsed by default.
     var tagsOpenState = useState(false);
     var tagsOpen = tagsOpenState[0], setTagsOpen = tagsOpenState[1];
+    // Narrow screens get one pane at a time: the list, or the reader. CSS only
+    // acts on this below 900px; desktop shows both and ignores the attribute.
+    var mviewState = useState("list");
+    var mview = mviewState[0], setMview = mviewState[1];
 
     var curState = useState(null);
     var cur = curState[0], setCur = curState[1];
@@ -319,14 +323,14 @@
           setTotal(data.count || 0);
           setErr("");
           if (!cur && data.docs && data.docs.length) {
-            openDoc(data.docs[0].path);
+            openDoc(data.docs[0].path, true);
           }
         })
         .catch(function (e) { setErr(e.message || String(e)); })
         .finally(function () { setLoading(false); });
     }
 
-    function openDoc(path) {
+    function openDoc(path, initial) {
       setStatus("loading…");
       fetchJSON(BASE + "/doc?p=" + encodeURIComponent(path))
         .then(function (data) {
@@ -335,6 +339,12 @@
           setMode("read");
           setStatus("");
           setErr("");
+          // On a phone the reader sits below the list and a scroll-to-doc hid
+          // the list entirely, so one tap cost a scroll back. Switch panes
+          // instead; the toolbar's ‹ button returns to the list. The document
+          // auto-opened on first load must not do this — it would hide the list
+          // before the reader ever chose anything.
+          if (!initial) setMview("doc");
         })
         .catch(function (e) { setErr(e.message || String(e)); setStatus(""); });
     }
@@ -559,7 +569,20 @@
     var toolbar = h(
       "div",
       { className: "rb-toolbar" },
-      h("div", { className: "rb-title" }, cur ? cur.title : "Runbook"),
+      h(
+        "div",
+        { className: "rb-titlebar" },
+        h(
+          "button",
+          {
+            className: "rb-back",
+            title: "Back to the list",
+            onClick: function () { setMview("list"); },
+          },
+          "‹"
+        ),
+        h("div", { className: "rb-title" }, cur ? cur.title : "Runbook")
+      ),
       h(
         "div",
         { className: "rb-actions" },
@@ -709,7 +732,7 @@
 
     return h(
       "div",
-      { className: "rb-root" },
+      { className: "rb-root", "data-mview": mview },
       sidebar,
       h(
         "section",

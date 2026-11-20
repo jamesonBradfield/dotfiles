@@ -277,6 +277,15 @@
   border-bottom: 1px solid var(--rb-border, #2a2d35);
 }
 
+.rb-titlebar {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rb-back { display: none; }
+
 .rb-title {
   font-size: 15px;
   font-weight: 650;
@@ -724,6 +733,30 @@
   .rb-doc { padding: 14px 14px 56px; max-width: 100%; }
   .rb-doc table { min-width: 420px; }
   .rb-error { margin: 10px 12px 0; }
+
+  /* One pane at a time. Tapping a row swapped the reader into the space the
+     list had scrolled out of, which reads as "the tap did nothing". */
+  .rb-root[data-mview="list"] .rb-main { display: none; }
+  .rb-root[data-mview="doc"] .rb-sidebar { display: none; }
+  .rb-root[data-mview="list"] .rb-list { max-height: 64vh; }
+  .rb-root[data-mview="doc"] .rb-doc { padding-top: 8px; }
+
+  .rb-back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 30px;
+    height: 30px;
+    margin-top: -2px;
+    border-radius: 8px;
+    border: 1px solid var(--rb-border, #2a2d35);
+    background: transparent;
+    color: inherit;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+  }
 }
 
 /* Desktop: every ancestor between the tab and <main> is an auto-height block,
