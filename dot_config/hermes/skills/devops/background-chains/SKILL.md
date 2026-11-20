@@ -66,6 +66,10 @@ A spec edit alone changes nothing.
 
 ## Tool surface
 
+Before writing the wrapper itself, load `writing-shell-scripts` and lint the result with
+`bash-shape-lint`: a chain script is an unattended script, and the failures that matter
+(claim acquired without `--pid`, `while true`, no log redirect) are all static.
+
 The `hermes-jobs` plugin exposes `jobs_queue` (add, list, retry) and `jobs_status`
 (one totem's state plus its recent emits, and the queue). Both backends stay usable as
 plain CLIs, so a cron wrapper works with no gateway in the path.
