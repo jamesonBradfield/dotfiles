@@ -65,7 +65,7 @@ If they disagree, say which one your figures came from and pass `--board <slug>`
 
 | Board Slug | Workspace Path | Primary Worker / Agent | Purpose |
 | :--- | :--- | :--- | :--- |
-| `overnight` | `~/overnight/` | `overnight-worker` | Nightly model sweeps, benchmarks, and hygiene |
+| `overnight` | `~/projects/theseus-ops/` | `overnight-worker` | Nightly model sweeps, benchmarks, and hygiene |
 | `spark-bench` | `/mnt/newvolume/AI/spark-v320-bench/` | `v320-optimizer` | V320 Vega 10 decode kernel tuning |
 | `systems` | `~/Documents/systems/` | `systems-docs-build` | Host systems wiki and operational documentation |
 | `default` | `~/.config/hermes/` | Human interactive | User interactive kanban cards |
