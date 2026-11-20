@@ -20,7 +20,7 @@ Protocol for executing cards on Hermes Kanban boards under Jameson's user-auditi
 ## 2. Implementation & Verification
 - **Test-First:** Follow the red-green loop. Run tests against public interfaces (seams), not private internals.
 - **Verification Proof:** Before concluding, run the test suites, linters, or build scripts locally via `terminal`. Capture the exact command and terminal output.
-- **Lint Check for Docs:** Documentation cards must validate with `python3 /home/jamesontb/overnight/tools/site_content_lint.py <path>`.
+- **Lint Check for Docs:** Documentation cards must validate with `python3 /home/jamesontb/projects/theseus-ops/tools/site_content_lint.py <path>`.
 
 ## 3. Mandatory Review Handoff (User-Auditing Contract)
 Jameson audits every card personally before sign-off. Automated workers move tasks to `review`, NEVER directly to `done`.
