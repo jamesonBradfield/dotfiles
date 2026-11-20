@@ -19,9 +19,9 @@ The shared navigation bar and authentication boundary are served from `http://10
 
 | Path | Upstream | Source On Disk | Format & Workflow |
 |---|---|---|---|
-| `/runbook` | `:8892` (`runbook_viewer.py`) — proxied, standalone viewer | `~/overnight/reports/*.md`<br>`~/overnight/*.md`<br>`~/Documents/systems/*.md`<br>`/mnt/newvolume/AI/spark-v320-bench/*.md`<br>`~/journal/*.md` | **GFM Markdown**: Dynamic in-dashboard reader. Features live tag filtering, autosorting, live in-page editor, and dark mode Mermaid diagrams. |
+| `/runbook` | `:8892` (`runbook_viewer.py`) — proxied, standalone viewer | `~/projects/theseus-ops/reports/*.md`<br>`~/projects/theseus-ops/*.md`<br>`~/Documents/systems/*.md`<br>`/mnt/newvolume/AI/spark-v320-bench/*.md`<br>`~/journal/*.md` | **GFM Markdown**: Dynamic in-dashboard reader. Features live tag filtering, autosorting, live in-page editor, and dark mode Mermaid diagrams. |
 | `/journal` | `:8891` (`journal_viewer.py`) | `~/journal/YYYY-MM-DD.md` | **Solomon's Paradox Triad**: Dynamic daily journal and priority cloud parser. |
-| `/bench` | `:8890` (`bench_viewer.py`) | `~/overnight/reports/*.md`<br>`~/overnight/reports/*.json` | Overnight benchmark scorecards and test run telemetry. |
+| `/bench` | `:8890` (`bench_viewer.py`) | `~/projects/theseus-ops/reports/*.md`<br>`~/projects/theseus-ops/reports/*.json` | Overnight benchmark scorecards and test run telemetry. |
 | `/dashboard` | `:8848` (`serve-dashboard.sh`) | `/mnt/newvolume/AI/spark-v320-bench/` | Spark V320 optimizer dashboard. Rebuild via `python3 scripts/gen-dashboard.py`. |
 | `/prep` | `:8787` (`itil_prep.py`) | `~/itil-prep/` | ITIL 4 active-recall tutor & question bank. |
 | `/systems` | `:8790` (`systems-docs`) | `~/Documents/systems/*.md` | Systems runbook wiki. Rebuild via `systemctl --user start systems-docs-build.service`. |
@@ -66,7 +66,7 @@ The shared navigation bar and authentication boundary are served from `http://10
 > Overriding only `background` on `.rb-doc code` (or any scoped `code` rule) leaves dark-on-dark text at ~1:1.
 > Whenever a scoped rule changes a `code` background, set its `color` in the same rule.
 >
-> **Markdown rendering: `~/overnight/tools/md_render.py` joins hard-wrapped prose.** Report sources are wrapped
+> **Markdown rendering: `~/projects/theseus-ops/tools/md_render.py` joins hard-wrapped prose.** Report sources are wrapped
 > at ~90 columns, so a per-source-line `<p>` (the original behaviour) shattered every paragraph into ragged
 > short blocks with paragraph-margin indents. `render()` now accumulates prose lines into one `<p>`, folds
 > wrapped list items into their `<li>`, honours two-space hard breaks as `<br>`, and strips a `---`-fenced
@@ -74,7 +74,7 @@ The shared navigation bar and authentication boundary are served from `http://10
 > `_is_block_start()` is the predicate that ends a paragraph — keep it in step with the dispatch order in
 > `render()`. Four consumers read this module and hold it in memory, so restart all of them after editing:
 > `runbook-viewer`, `hermes-dashboard`, `nav-proxy`, `journal-viewer`, `bench-viewer` (`systemctl --user`).
-> Check a change with `python3 - <<'PY'` rendering every file in `~/overnight/reports/*.md` and comparing the
+> Check a change with `python3 - <<'PY'` rendering every file in `~/projects/theseus-ops/reports/*.md` and comparing the
 > word sequences before/after — that catches dropped content, which structural `<p>` counts do not.
 >
 > Historical note: before the user plugin existed, `plugins/runbook/dashboard` was empty and the string
@@ -175,10 +175,10 @@ When reading any document on `:8892` or `:8893/doc`, users and agents have acces
 When asked to update, view, or generate web content for this machine:
 
 1. **Target Markdown Directly**:
-   - Write or edit `.md` files in their respective folders (`~/overnight/reports/`, `~/journal/`, `~/Documents/systems/`).
+   - Write or edit `.md` files in their respective folders (`~/projects/theseus-ops/reports/`, `~/journal/`, `~/Documents/systems/`).
    - **Never modify web server scripts** (`runbook_viewer.py`, `nav_proxy.py`, etc.) merely to publish content.
 
-2. **Runbook & Report Rules (`~/overnight/reports/`)**:
+2. **Runbook & Report Rules (`~/projects/theseus-ops/reports/`)**:
    - Every file **must** begin with a top-level `# Title` on line 1.
    - Code blocks must have balanced fences (` ``` `).
    - Never embed unsafe raw HTML tags like script, iframe, or object.
@@ -186,17 +186,17 @@ When asked to update, view, or generate web content for this machine:
 
 3. **Ground Truth vs. Historical Stepping Stones**:
    - **Living Reference Documents**:
-     - [`~/overnight/reports/01-runbook.md`](/home/jamesontb/overnight/reports/01-runbook.md) — Live operations and model routing runbook.
-     - [`~/overnight/reports/49-model-recommendations-and-benchmarks.md`](/home/jamesontb/overnight/reports/49-model-recommendations-and-benchmarks.md) — Hardware matrix and benchmark scorecards.
+     - [`~/projects/theseus-ops/reports/01-runbook.md`](/home/jamesontb/projects/theseus-ops/reports/01-runbook.md) — Live operations and model routing runbook.
+     - [`~/projects/theseus-ops/reports/49-model-recommendations-and-benchmarks.md`](/home/jamesontb/projects/theseus-ops/reports/49-model-recommendations-and-benchmarks.md) — Hardware matrix and benchmark scorecards.
      - [`/mnt/newvolume/AI/spark-v320-bench/GFX900-DECODE-COST-MODEL.md`](/mnt/newvolume/AI/spark-v320-bench/GFX900-DECODE-COST-MODEL.md) & [`v320-quirks.md`](/mnt/newvolume/AI/spark-v320-bench/v320-quirks.md) — Vega 10 / V320 hardware ground truth.
    - Avoid creating duplicate runbook variants or treating intermediate task logs (e.g. numbered reports 11–38 or voided bench logs) as current state.
 
 4. **Always Validate with `site-content-lint`**:
    Before finishing any markdown change, run:
    ```bash
-   python3 /home/jamesontb/overnight/tools/site_content_lint.py <path-to-file.md>
+   python3 /home/jamesontb/projects/theseus-ops/tools/site_content_lint.py <path-to-file.md>
    # Or validate everything:
-   python3 /home/jamesontb/overnight/tools/site_content_lint.py --all
+   python3 /home/jamesontb/projects/theseus-ops/tools/site_content_lint.py --all
    ```
 
    Any doc written from 2026-11-17 also passes the language gate, which is the docs standard
