@@ -44,6 +44,8 @@ SOURCES = [
     ("runbook + queue", HOME / "overnight", "*.md"),
     ("journal", HOME / "journal", "????-??-??.md"),
     ("notes", HOME, "*.md"),
+    ("atomic notes", HOME / "zettel", "*.md"),
+    ("claims", HOME / "projects/theseus-ops/claims", "*.md"),
     ("lanes", HOME / "Documents/lanes", "*.md"),
     ("systems wiki", HOME / "Documents/systems", "*.md"),
     ("spark benchmarks", Path("/mnt/newvolume/AI/spark-v320-bench"), "*.md"),
@@ -138,6 +140,26 @@ def extract_tags(p: Path, text: str) -> list[str]:
     return sorted(list(tags))
 
 
+def _doc_title(text: str, fallback: str) -> str:
+    """Frontmatter `title:` wins, then an H1, then the filename.
+
+    A note whose only heading is `## Links` must not be listed as "Links", which
+    is what a first-line-starting-with-# rule does.
+    """
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) >= 3:
+            m = re.search(r"^title:\s*(.+)$", parts[1], re.M)
+            if m:
+                t = m.group(1).strip().strip('"').strip("'").strip()
+                if t:
+                    return t
+    for line in text.splitlines():
+        if line.startswith("# "):
+            return line[2:].strip() or fallback
+    return fallback
+
+
 def collect() -> list[dict]:
     rows: list[dict] = []
     for label, root, pattern in SOURCES:
@@ -154,9 +176,7 @@ def collect() -> list[dict]:
                 continue
             try:
                 text = p.read_text(errors="replace")
-                first = next((l.lstrip("# ").strip() for l in
-                              text.splitlines()
-                              if l.startswith("#")), p.stem)
+                first = _doc_title(text, p.stem)
                 tags = extract_tags(p, text)
             except OSError:
                 first = p.stem
