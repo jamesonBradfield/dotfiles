@@ -2,7 +2,7 @@
 
 Dated observations from real sessions on `theseus-cachy`. Rules in `SKILL.md` are only credible alongside the failure that produced them; this file keeps the audit trail out of the main skill so it loads on demand.
 
-Load with `skill_view(name="working-with-jamie", file_path="references/evidence.md")` when someone asks why a rule exists, or when the same symptom reappears.
+Load with `skill_view(name="evidence-gate", file_path="references/evidence.md")` when someone asks why a rule exists, or when the same symptom reappears.
 
 Two sources: the systems/cron session of 2026-11-13, and the Brokkr-4B arc (Nov 10-13, ~1,259 messages carried across the `surgeon` and `default` profiles) — user quotes below are verbatim from message rows in `~/.config/hermes/state.db`, with the row id, so any claim here is re-checkable.
 
